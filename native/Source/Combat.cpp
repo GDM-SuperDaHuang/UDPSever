@@ -30,6 +30,8 @@ bool Rules::load(const std::string &json) {
             auto &s = h.skills[k];
             s.name = obj["name"].GetString();
             s.tip = obj["tip"].GetString();
+            s.sound = obj.HasMember("sound") ? obj["sound"].GetString() : "";
+            s.soundAfterWindup = obj.HasMember("soundAfterWindup") && obj["soundAfterWindup"].GetBool();
 #define READ(field)                                                                                          \
     if (obj.HasMember(#field))                                                                               \
     s.field = static_cast<decltype(s.field)>(obj[#field].GetDouble())
@@ -342,6 +344,9 @@ void Combat::execute(Team &a, int i, int f) {
     }
     auto &s = r.skill(p.id, c.key);
     int t = age - s.wind;
+    // Record the cue before a first-frame hit can end the cast.
+    if (!s.sound.empty() && age == (s.soundAfterWindup ? s.wind : 0))
+        p.soundAt[c.key] = f;
     if (t < 0 || c.key == L)
         return;
     if (c.key == J) {

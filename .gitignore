@@ -17,7 +17,7 @@
 /app/udp/udp
 /cmd/bridge/bridge
 /cmd/udpclient/udpclient
-
+/assets/minecraft/sounds
 # 测试与覆盖率
 *.coverprofile
 coverage.html

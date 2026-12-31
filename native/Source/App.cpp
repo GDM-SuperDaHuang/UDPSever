@@ -1,12 +1,17 @@
 ﻿#include "axmol.h"
+#include "audio/AudioEngine.h"
 #include "Online.h"
 #include "Effects.h"
+#include "Lobby.h"
+#include "SkillSounds.h"
 #include "CatRig.h"
 #include <rapidjson/document.h>
 #include <map>
 #include <cstdlib>
 #include <cstdio>
-#ifndef __EMSCRIPTEN__
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#else
 #include <filesystem>
 #endif
 #include <string>
@@ -31,19 +36,19 @@ struct Button {
     Rect area;
     int action;
 };
-enum Action { Practice = 10, Match, Pause, Back, Spar, Again, Room1 = 20, Use = 30 };
+enum Action { Pause, Back, Spar, Again, Use };
 class Arena final : public Scene {
-    enum Page { Select, Wait, Play, Result, Error };
-    Page page = Select;
-    int drawnPage = -1, drawnHero = 0, drawnRoom = 0, drawnSkill = 0;
+    enum Page { Menu, Wait, Play, Result, Error };
+    Page page = Menu;
+    int drawnPage = -1;
     bool drawnPaused = false;
     Rules rules;
     Combat sim{rules};
     Team practice;
     std::unique_ptr<Online> online;
     InputBuffer controls;
-    int selected = 1, room = 1, keyboard = 0, frame = 0, clockTick = 0, skill = 0;
-    bool spar = false, paused = false;
+    int keyboard = 0, padMask = 0, frame = 0, clockTick = 0;
+    bool spar = false, paused = false, mobile = false;
     double target = -1, acc = 0, elapsed = 0;
     std::map<int, int> touches;
     CatModels models;
@@ -54,6 +59,8 @@ class Arena final : public Scene {
     DrawNode *base = nullptr, *top = nullptr;
     CatRig cats[6], ghosts[6][3];
     Effects effects;
+    Lobby lobby{rules, sim, models, effects};
+    SkillSounds sounds;
     std::vector<Label *> labels;
     size_t nextLabel = 0;
     string notice;
@@ -116,56 +123,17 @@ class Arena final : public Scene {
         rect(top, x + 7, y + h - 3, w - 14, 3, 0xffffff, .23f);
         text(title, x + w / 2, y + h / 2, size, fg);
     }
-    void selectCats() {
-        for (int i = 1; i <= 5; ++i) {
-            const bool on = i == selected;
-            auto actor = sim.actor(0, 0, i, 1);
-            cats[i - 1].draw(models, rules, actor, clockTick, i - 1, 188 + (i - 1) * 226,
-                             on ? 388 : 374, on ? 3.65f : 3.35f, 3);
-        }
-    }
-    void selectScreen() {
-        rect(base, 0, 0, 1280, 720, ink, .19f);
-        text(gameTitle, 640, 644, 56, ink);
-        text(gameTitle, 640, 648, 56, cream);
-        box(base, 493, 565, 294, 40, ink, .94f);
-        text("选择英雄    /    1 – 5  或  ← →", 640, 586, 19, cream);
-        for (int i = 1; i <= 5; i++) {
-            bool on = i == selected;
-            auto &h = rules.heroes[i];
-            float x = 82 + (i - 1) * 226, y = on ? 280 : 266;
-            int col = colors[i];
-            buttonsUI.push_back({Rect(x, y, 212, 266), i});
-            box(base, x, y - 7, 212, 266, ink, .6f);
-            box(base, x, y, 212, 266, on ? sun : ink);
-            box(base, x + 4, y + 4, 204, 258, on ? cream : navy);
-            box(base, x + 10, y + 91, 192, 162, on ? 0xffe3a3 : 0xd5e9ed);
-            base->drawSolidCircle({x + 106, y + 172}, 72, 0, 48, tint(col, .65f));
-            box(top, x + 15, y + 217, 34, 31, ink);
-            text(to_string(i), x + 32, y + 233, 18, cream);
-            text(h.name, x + 106, y + 62, 27, on ? ink : cream);
-            text(h.role + "   /   " + to_string(int(h.hp)) + " HP", x + 106, y + 26, 17, on ? navy : ice);
-        }
-        auto &h = rules.heroes[selected];
-        box(base, 82, 131, 1116, 109, ink, .96f);
-        for (int k = 0; k < 5; k++) {
-            auto &s = h.skills[k];
-            button(Use + k, 96 + k * 220, 186, 205, 43, string(1, buttons[k + 4]) + "   " + s.name,
-                   k == skill ? colors[selected] : navy, k == skill ? ink : cream, 18);
-        }
-        auto &s = h.skills[skill];
-        text(s.tip, 640, 157, s.tip.size() > 110 ? 15 : 18, cream);
-        for (int m = 1; m <= 3; m++)
-            button(Room1 + m - 1, 82 + (m - 1) * 100, 45, 90, 58, to_string(m) + "v" + to_string(m),
-                   room == m ? ice : navy, room == m ? ink : cream, 24);
-        button(Practice, 398, 45, 383, 58, "单人练习  ·  " + to_string(rules.lives[room]) + " 命      Enter",
-               mint, ink, 23);
-        button(Match, 799, 45, 399, 58, "联机匹配    " + to_string(room) + "v" + to_string(room) + "      M",
-               sun, ink, 23);
+    void choose(Lobby::Choice choice) {
+        if (choice != Lobby::Stay)
+            start(choice == Lobby::Match);
     }
     void start(bool multiplayer) {
+        lobby.hide();
+        int selected = lobby.hero(), room = lobby.room();
         drawnPage = -1;
         clearInput();
+        AudioEngine::stopAll();
+        sounds = {};
         online.reset();
         practice.clear();
         paused = false;
@@ -183,12 +151,12 @@ class Arena final : public Scene {
         }
     }
     void clearInput() {
-        keyboard = 0;
+        keyboard = padMask = 0;
         touches.clear();
         controls = {};
     }
     void input() {
-        int mask = keyboard;
+        int mask = keyboard | padMask;
         for (auto &entry : touches)
             mask |= entry.second;
         controls.update(mask);
@@ -196,28 +164,26 @@ class Arena final : public Scene {
     void action(int key) {
         if (key == Back) {
             clearInput();
+            AudioEngine::stopAll();
             online.reset();
-            page = Select;
+            page = Menu;
+            paused = false;
+            lobby.showHeroes();
             pan = 0;
             return;
         }
-        if (page == Select) {
-            if (key >= 1 && key <= 5)
-                selected = key;
-            if (key >= Use && key < Use + 5)
-                skill = key - Use;
-            if (key >= Room1 && key < Room1 + 3)
-                room = 1 + key - Room1;
-            if (key == Practice || key == Match)
-                start(key == Match);
-        } else if (page == Play) {
+        if (page == Play) {
             if (!online && key == Pause) {
                 paused = !paused;
+                if (paused)
+                    AudioEngine::pauseAll();
+                else
+                    AudioEngine::resumeAll();
                 clearInput();
             }
             if (!online && key == Spar)
                 spar = !spar;
-        } else if (key == Again)
+        } else if (key == Again && (page == Result || page == Error))
             start(bool(online));
     }
     void key(Code key, bool down) {
@@ -239,28 +205,19 @@ class Arena final : public Scene {
             d->setStatsDisplay(!d->isStatsDisplay());
             return;
         }
+        if (page == Menu) {
+            choose(lobby.key(key));
+            return;
+        }
         if (key == Code::KEY_ESCAPE) {
             action(page == Play && !online ? Pause : Back);
             return;
         }
         if (key == Code::KEY_RETURN || key == Code::KEY_ENTER) {
-            action(page == Select ? Practice : paused ? Pause : Again);
+            action(paused ? Pause : Again);
             return;
         }
-        if (page == Select) {
-            if (index != string::npos && index >= 4)
-                skill = int(index) - 4;
-            if (key >= Code::KEY_1 && key <= Code::KEY_5)
-                selected = int(key) - int(Code::KEY_1) + 1;
-            if (key == Code::KEY_LEFT_ARROW)
-                selected = (selected + 3) % 5 + 1;
-            if (key == Code::KEY_RIGHT_ARROW)
-                selected = selected % 5 + 1;
-            if (ch == 'M')
-                action(Match);
-            if (ch == 'R')
-                room = room % 3 + 1;
-        } else if (page == Play) {
+        if (page == Play) {
             if (ch == 'B')
                 action(Spar);
             if (ch == 'P')
@@ -270,21 +227,37 @@ class Arena final : public Scene {
         }
     }
     void waiting() {
-        box(base, 284, 185, 712, 350, ink, .95f);
-        text(online->phase == Online::Ready ? "对战即将开始" : "正在寻找对手", 640, 477, 38, sun);
-        text(to_string(room) + "v" + to_string(room) + "   /   " + rules.heroes[selected].name, 640, 417, 24,
-             ice);
+        int selected = lobby.hero(), room = lobby.room();
+        string mode = to_string(room) + "v" + to_string(room);
+        rect(base, 0, 0, 1280, 720, ink, .32f);
+        box(base, 205, 140, 870, 440, ink);
+        box(base, 211, 151, 858, 423, cream);
+        box(base, 215, 155, 850, 415, ink);
         if (online->phase == Online::Ready) {
-            for (int i = 0; i < room * 2; i++)
-                cats[i].draw(models, rules, players()[i], clockTick, i, 640 + (i - room + .5f) * 104, 300,
-                             1.95f, 3);
-            text(to_string(online->countdown), 640, 270, 24, cream);
+            text(mode + "   ·   对战即将开始", 640, 510, 34, sun);
+            text("VS", 640, 383, 30, cream);
+            for (int i = 0; i < room * 2; i++) {
+                const auto &p = players()[i];
+                float x = (i < room ? 431 : 849) + (i % room - (room - 1) * .5f) * 111;
+                box(base, x - 52, 328, 104, 107, i < room ? 0xa8dffc : 0xffbcb1);
+                cats[i].draw(models, rules, p, clockTick, i, x, 345, 1.95f, 3);
+                text(i == slot() ? "我" : "P" + to_string(i + 1), x, 458, 18, i == slot() ? sun : ice);
+                text(rules.heroes[p.id].name, x, 302, 19, i == slot() ? sun : cream);
+            }
+            text(to_string(online->countdown), 640, 298, 32, sun);
         } else {
+            box(base, 271, 279, 294, 236, 0xcaeff7);
+            cats[0].draw(models, rules, sim.actor(0, 0, selected, 1), clockTick, selected - 1,
+                         418, 314, 4.7f, 3);
+            text("正在寻找对手", 790, 471, 37, sun);
+            text(mode + "   /   " + rules.heroes[selected].name, 790, 408, 24, cream);
+            text("本场需要 " + to_string(room * 2) + " 名玩家", 790, 361, 19, ice);
             for (int i = 0; i < 3; i++)
-                base->drawSolidCircle({600.f + i * 40, 342.f + float(std::sin(elapsed * 5 - i) * 8)}, 8, 0,
+                base->drawSolidCircle({755.f + i * 35, 305.f + float(std::sin(elapsed * 5 - i) * 8)}, 8, 0,
                                       16, tint(mint));
         }
-        button(Back, 517, 204, 246, 46, "取消匹配    Esc", navy, cream);
+        button(Back, 507, mobile ? 178 : 188, 266, mobile ? 70 : 55, mobile ? "取消匹配" : "取消匹配    Esc", navy, cream,
+               mobile ? 25 : 20);
     }
     void dash(const Player &p, int i, int age, float scale) {
         const auto &s = rules.skill(p.id, L);
@@ -300,7 +273,7 @@ class Arena final : public Scene {
             double y = (c.y + 20 * t) * (1 - t) + c.landing * t;
             auto &ghost = ghosts[i][n - 1];
             if (!ghost.initialized())
-                ghost.init(this, 2);
+                ghost.init(this, 2, 1);
             ghost.draw(models, rules, p, c.start + past, i, px(c.x + p.face * travel),
                        ground - pan + float(y) * unit, unit * scale, 2, 118 - n * 28);
         }
@@ -379,15 +352,18 @@ class Arena final : public Scene {
         float peak =
             mine.casting(orange, U) ? 185.f + float(mine.cast.landing) : float(mine.y + 52 * sim.size(mine));
         pan = std::clamp(ground + unit * peak - 604, 0.f, 133.f);
-        effects.reset(px(0), ground - pan);
+        effects.reset(px(0), ground - pan, unit);
         healthBars.clear();
         background->setPosition(640, 360 - pan);
         ledges->setVisible(true);
         ledges->setPosition(0, -pan);
         int sample = frame;
         auto &remote = online ? online->remote(sample) : a;
-        for (int i = 0; i < int(a.size()); i++)
-            fighter(i == me ? a[i] : remote[i], i, i == me ? frame : sample, i == me, a[i].team == mine.team);
+        for (int i = 0; i < int(a.size()); i++) {
+            const auto &p = i == me ? a[i] : remote[i];
+            sounds.update(i, p, rules, [](const string &file) { AudioEngine::play2d(file); });
+            fighter(p, i, i == me ? frame : sample, i == me, a[i].team == mine.team);
+        }
         for (int i = 0; i < int(a.size()); i++) {
             auto &p = a[i];
             int side = p.team;
@@ -395,8 +371,8 @@ class Arena final : public Scene {
             float x = side ? 1254.f - 156.f - (int(a.size()) - 1 - i) * 164 : 26.f + i * 164;
             box(top, x, 649, 156, 52, ink, .95f);
             text((i == me ? "我  " : "P" + to_string(i + 1) + "  ") + rules.heroes[p.id].name, x + 10, 682,
-                 17, i == me ? sun : cream, 0);
-            text("×" + to_string(p.lives()), x + 145, 682, 18, col, 1);
+                 mobile ? 20 : 17, i == me ? sun : cream, 0);
+            text("×" + to_string(p.lives()), x + 145, 682, mobile ? 21 : 18, col, 1);
             healthBar(p, x + 10, 658, 136, 7);
         }
         if (online) {
@@ -404,8 +380,21 @@ class Arena final : public Scene {
             std::snprintf(timer, sizeof timer, "%02d:%02d", online->remaining / 60, online->remaining % 60);
             box(top, 555, 645, 170, 60, ink);
             text(timer, 640, 675, 29, online->remaining <= 10 ? red : cream);
+        }
+        if (mine.state == Out)
+            text("已淘汰  ·  观战中", 640, 590, 23, ink);
+#ifdef __EMSCRIPTEN__
+        if (mobile) {
+            // The web controls live in CSS pixels, independently of the 16:9 arena.
+            EM_ASM({
+                Module['pad'].update($0, HEAP32.subarray($1 >> 2, ($1 >> 2) + 5), $2, $3, $4);
+            }, frame, mine.ready, spar, mine.hp > 0 && mine.state != Out, mine.crouch && mine.platform);
+            return;
+        }
+#endif
+        if (online)
             button(Back, 1114, 591, 140, 43, "离开    Esc", navy, cream, 17);
-        } else if (a.size() == 2) {
+        else if (a.size() == 2) {
             button(Spar, 386, 651, 218, 48, spar ? "陪练攻击  开    B" : "陪练攻击  关    B",
                    spar ? mint : navy, spar ? ink : cream, 18);
             button(Pause, 617, 651, 120, 48, "暂停   P", navy, cream, 18);
@@ -428,8 +417,6 @@ class Arena final : public Scene {
             if (cd)
                 rect(top, x + 10, 23, 151.f * (1 - float(cd) / std::max(1, s.cd)), 3, sun);
         }
-        if (mine.state == Out)
-            text("已淘汰  ·  观战中", 640, 590, 23, ink);
     }
     void overlay() {
         rect(top, 0, 0, 1280, 720, ink, .43f);
@@ -439,7 +426,7 @@ class Arena final : public Scene {
             text(notice, 640, 373, 23, cream);
         } else if (paused) {
             text("练习暂停", 640, 448, 38, sun);
-            text("按 Esc 继续", 640, 371, 23, cream);
+            text(mobile ? "点击「继续练习」返回对局" : "按 Esc 继续", 640, 371, 23, cream);
         } else {
             int win = Combat::winner(players());
             text(win < 0 ? "平局" : win == players()[slot()].team ? "胜利！" : "惜败", 640, 455, 48, sun);
@@ -449,26 +436,39 @@ class Arena final : public Scene {
             text("蓝队余命   " + to_string(left[0]) + "     /     " + to_string(left[1]) + "   红队余命", 640,
                  364, 25, cream);
         }
-        button(Back, 348, 238, 271, 61, paused ? "返回选角   H" : "返回选角", navy, cream);
-        button(paused ? Pause : Again, 652, 238, 276, 61,
+        button(Back, 348, 238, 271, mobile ? 78 : 61, paused && !mobile ? "返回选角   H" : "返回选角",
+               navy, cream, mobile ? 25 : 20);
+        button(paused ? Pause : Again, 652, 238, 276, mobile ? 78 : 61,
                paused          ? "继续练习"
                : page == Error ? "重新连接"
                                : "再来一局",
-               sun, ink);
+               sun, ink, mobile ? 25 : 20);
     }
     void drawPage() {
+#ifdef __EMSCRIPTEN__
+        if (mobile && (page != drawnPage || paused != drawnPaused)) {
+            if (page == Play && !paused) {
+                const auto &hero = rules.heroes[players()[slot()].id];
+                for (int k = J; k <= I; ++k) {
+                    const auto &s = hero.skills[k];
+                    EM_ASM({ Module['pad'].skill($0, UTF8ToString($1), $2); }, k, s.name.c_str(), s.cd);
+                }
+                EM_ASM({ Module['pad'].show($0, $1, $2, $3); }, bool(online), Pause, Back, Spar);
+            } else {
+                EM_ASM({ Module['pad'].hide(); });
+                clearInput();
+            }
+        }
+#endif
         // Retain geometry, labels and hit targets on pages with no UI changes.
         if (page == drawnPage && paused == drawnPaused) {
             if (page == Result || page == Error || (page == Play && paused))
                 return;
-            if (page == Select && selected == drawnHero && room == drawnRoom && skill == drawnSkill)
-                return selectCats();
+            if (page == Menu)
+                return lobby.update(clockTick);
         }
         drawnPage = page;
         drawnPaused = paused;
-        drawnHero = selected;
-        drawnRoom = room;
-        drawnSkill = skill;
         base->clear();
         top->clear();
         if (page != Play || paused)
@@ -482,9 +482,8 @@ class Arena final : public Scene {
             s.hide();
         ledges->setVisible(false);
         background->setPosition(640, 360);
-        if (page == Select) {
-            selectScreen();
-            selectCats();
+        if (page == Menu) {
+            lobby.update(clockTick);
         } else if (page == Wait)
             waiting();
         else if (page == Play && !paused)
@@ -496,6 +495,17 @@ class Arena final : public Scene {
     }
 
   public:
+#ifdef __EMSCRIPTEN__
+    void padInput(int mask, int command) {
+        if (!mobile || page != Play || paused)
+            return;
+        if (command == Pause || command == Back || command == Spar)
+            return action(command);
+        // Forward both edges immediately so InputBuffer retains taps between frames.
+        padMask = mask;
+        input();
+    }
+#endif
     bool init() override {
         if (!Scene::init())
             return false;
@@ -507,6 +517,11 @@ class Arena final : public Scene {
             ;
         if (!rules.load(config))
             return false;
+        if (AudioEngine::lazyInit())
+            for (const auto &hero : rules.heroes)
+                for (const auto &s : hero.skills)
+                    if (!s.sound.empty())
+                        AudioEngine::preload(s.sound);
         rapidjson::Document doc;
         doc.Parse(animationTable);
         if (!doc.IsArray())
@@ -519,7 +534,7 @@ class Arena final : public Scene {
                         float(raw["scale"].GetInt()));
         background = Sprite::create("meadow.png");
         ledges = Node::create();
-        if (!background || !ledges || !effects.init(this, unit))
+        if (!background || !ledges || !effects.init(this))
             return false;
         auto skyBand = LayerColor::create(Color4B(66, 180, 246, 255));
         addChild(skyBand, -1);
@@ -546,12 +561,31 @@ class Arena final : public Scene {
         addChild(top, 6);
         for (auto &cat : cats)
             cat.init(this, 3);
+#ifdef __EMSCRIPTEN__
+        mobile = EM_ASM_INT({ return !!Module['pad']; });
+#endif
+        if (!lobby.init(this, mobile))
+            return false;
         auto kb = EventListenerKeyboard::create();
-        kb->onKeyPressed = [this](Code k, Event *) { key(k, true); };
+        kb->onKeyPressed = [this](Code k, Event *e) {
+            if (!static_cast<EventKeyboard *>(e)->isRepeat())
+                key(k, true);
+        };
         kb->onKeyReleased = [this](Code k, Event *) { key(k, false); };
         _eventDispatcher->addEventListenerWithSceneGraphPriority(kb, this);
+        auto mouse = EventListenerMouse::create();
+        mouse->onMouseMove = [this](EventMouse *e) {
+            if (page == Menu)
+                lobby.hover(e->getLocation());
+            return false;
+        };
+        _eventDispatcher->addEventListenerWithSceneGraphPriority(mouse, this);
         auto pointer = EventListenerTouchOneByOne::create();
         pointer->onTouchBegan = [this](Touch *t, Event *) {
+            if (page == Menu)
+                return lobby.press(t);
+            if (page != drawnPage || paused != drawnPaused)
+                return false;
             for (auto b : buttonsUI)
                 if (b.area.containsPoint(t->getLocation())) {
                     if (page == Play && !paused && b.action >= Use) {
@@ -563,11 +597,31 @@ class Arena final : public Scene {
                 }
             return false;
         };
-        pointer->onTouchEnded = pointer->onTouchCancelled = [this](Touch *t, Event *) {
+        pointer->onTouchMoved = [this](Touch *t, Event *) {
+            if (page == Menu)
+                lobby.hover(t->getLocation());
+        };
+        pointer->onTouchEnded = [this](Touch *t, Event *) {
+            if (page == Menu)
+                choose(lobby.release(t));
+            else {
+                touches.erase(t->getID());
+                input();
+            }
+        };
+        pointer->onTouchCancelled = [this](Touch *t, Event *) {
+            lobby.cancel();
             touches.erase(t->getID());
             input();
         };
         _eventDispatcher->addEventListenerWithSceneGraphPriority(pointer, this);
+        for (const auto &event : {RenderViewImpl::EVENT_WINDOW_UNFOCUSED, string(EVENT_COME_TO_BACKGROUND)}) {
+            auto listener = EventListenerCustom::create(event, [this](EventCustom *) {
+                lobby.cancel();
+                clearInput();
+            });
+            _eventDispatcher->addEventListenerWithSceneGraphPriority(listener, this);
+        }
         scheduleUpdate();
         return true;
     }
@@ -587,7 +641,10 @@ class Arena final : public Scene {
             bool walk = false;
             bool six = false;
         };
-        static constexpr Shot shots[] = {{"select", 0, None, 0},
+        static constexpr Shot shots[] = {{"title", 0, None, 0},
+                                         {"guide", 0, None, 0},
+                                         {"select", 0, None, 0},
+                                         {"preview", 0, None, 0},
                                          {"practice", orange, None, 23},
                                          {"ward", blue, I, 52},
                                          {"fury", tabby, I, 13},
@@ -626,9 +683,22 @@ class Arena final : public Scene {
                                            None,
                                            false,
                                            true }};
-        if (preview && captureStep > 0) {
+        if (preview && captureStep > 0 && !shots[captureStep].hero) {
+            if (captureStep == 1)
+                key(Code::KEY_F1, true);
+            if (captureStep == 2) {
+                key(Code::KEY_ESCAPE, true);
+                key(Code::KEY_ENTER, true);
+            }
+            if (captureStep == 3) {
+                key(Code::KEY_3, true);
+                key(Code::KEY_R, true);
+                key(Code::KEY_K, true);
+            }
+        }
+        if (preview && captureStep > 0 && shots[captureStep].hero) {
             auto shot = shots[captureStep];
-            selected = shot.hero;
+            lobby.key(Code(int(Code::KEY_1) + shot.hero - 1));
             start(false);
             if (shot.six) {
                 practice.clear();
@@ -684,7 +754,7 @@ class Arena final : public Scene {
         // Optional rendered smoke test, run by tools/preview.ps1.
         if (preview && captureStep >= 0 && clockTick > 20) {
             const int step = captureStep;
-            if (step > 0) {
+            if (shots[step].hero) {
                 for (size_t i = 0; i < practice.size(); ++i) {
                     if (!cats[i].checkPose(practice[i], rules, frame, i == 0 && shots[step].walk)) {
                         Director::getInstance()->end();
@@ -733,6 +803,11 @@ class Game final : public Application {
 };
 } // namespace
 #ifdef __EMSCRIPTEN__
+extern "C" EMSCRIPTEN_KEEPALIVE void meadow_touch(int mask, int command) {
+    auto scene = static_cast<Arena *>(Director::getInstance()->getRunningScene());
+    if (scene)
+        scene->padInput(mask, command);
+}
 static std::unique_ptr<Game> app;
 void axmol_wasm_app_exit() { app.reset(); }
 int main() {

@@ -30,8 +30,8 @@ class Effects {
 
   public:
     void add(const char *key, ax::Rect rect, float scale);
-    bool init(ax::Scene *scene, float unit);
-    void reset(float x, float y);
+    bool init(ax::Scene *scene);
+    void reset(float x, float y, float unit = 1);
     void damage(float x, float y, double amount, int hurt);
     void fighter(const Player &p, const Rules &rules, int f, float size, bool shield, ax::Vec2 paw);
 };

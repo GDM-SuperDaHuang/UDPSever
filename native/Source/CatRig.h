@@ -54,7 +54,7 @@ class CatRig {
     void leg(ax::DrawNode *layer, const Player &p, const Limb &joint, bool rear, bool distant);
 
   public:
-    void init(ax::Scene *scene, int z);
+    void init(ax::Scene *scene, int z, int pixelsPerUnit = 2);
     bool initialized() const { return surface != nullptr; }
     void hide() { if (surface) surface->setVisible(false); }
     void draw(CatModels &models, const Rules &rules, const Player &p, int f, int slot, float x, float y,

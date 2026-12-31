@@ -28,7 +28,7 @@ try {
     New-Item -ItemType Directory -Force "$out/Content","$out/axslc" | Out-Null
     Copy-Item -LiteralPath "$bin/CloudMeadow.exe" -Destination $out -Force
     Copy-Item "$bin/*.dll" -Destination $out -Force
-    Copy-Item 'build/rig-assets/*' -Destination "$out/Content" -Force
+    Copy-Item 'build/rig-assets/*' -Destination "$out/Content" -Recurse -Force
     Copy-Item 'build/runtime/axslc/*' -Destination "$out/axslc" -Recurse -Force
     Copy-Item -LiteralPath "$env:AX_ROOT/LICENSE" -Destination "$out/AXMOL-LICENSE.txt"
     Copy-Item -LiteralPath 'SPINE-LICENSE.txt' -Destination $out

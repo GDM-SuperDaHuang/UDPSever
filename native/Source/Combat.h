@@ -10,7 +10,8 @@ enum State { Normal, Stun, Lure, Caught, Pull, Air, Down, Rise, Dead, Out };
 constexpr char buttons[] = "WSADJKLUI";
 constexpr int orange = 1, tabby = 2, milk = 3, calico = 4, blue = 5;
 struct Skill {
-    std::string name, tip;
+    std::string name, tip, sound;
+    bool soundAfterWindup = false;
     int wind = 0, recovery = 0, cd = 0, stun = 0, duration = 0, interval = 0, dash = 0, backStun = 0,
         kicks = 0, immunity = 0, comboWindow = 0;
     double damage = 0, range = 0, distance = 0, healthMultiplier = 1, heal = 0, sizeMultiplier = 1,
@@ -56,6 +57,7 @@ struct Player {
     int until = 0, source = -1, combo = 0, comboEnd = 0, protection = 0, immune = 0, rage = 0, boost = 0,
         dragon = 0, chew = 0, stealth = 0, nextHeal = 0, finished = 0;
     int ready[5]{};
+    std::array<int, 5> soundAt{};
     Zone odor, ward;
     Cast cast;
     struct {

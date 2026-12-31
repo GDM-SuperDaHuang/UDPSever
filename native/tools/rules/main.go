@@ -40,6 +40,7 @@ var special = []map[string]string{
 	{"K": "durationSeconds range", "U": "heal range immunitySeconds", "I": "heal range damageMultiplier intervalSeconds"},
 }
 var placeholder = regexp.MustCompile(`\{(\w+)\}`)
+var soundFile = regexp.MustCompile(`^([a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+\.(ogg|wav|mp3)$`)
 
 func compile(id int, key string, src fields) (fields, error) {
 	out := fields{}
@@ -95,7 +96,24 @@ func compile(id int, key string, src fields) (fields, error) {
 		}
 		return out, nil
 	}
-	if len(src) != len(names)+2 {
+	expected := len(names) + 2
+	if raw, ok := src["sound"]; ok {
+		sound, ok := raw.(string)
+		if !ok || !soundFile.MatchString(sound) {
+			return nil, fmt.Errorf("invalid sound path")
+		}
+		out["sound"] = sound
+		expected++
+		if raw, ok := src["soundAfterWindup"]; ok {
+			afterWindup, ok := raw.(bool)
+			if !ok {
+				return nil, fmt.Errorf("invalid soundAfterWindup")
+			}
+			out["soundAfterWindup"] = afterWindup
+			expected++
+		}
+	}
+	if len(src) != expected {
 		return nil, fmt.Errorf("unknown skill field")
 	}
 	recovery := out["recovery"].(float64)

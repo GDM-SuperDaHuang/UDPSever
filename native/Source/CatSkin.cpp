@@ -27,9 +27,8 @@ auto poseInputs(const Player &p) {
 }
 } // namespace
 
-void CatRig::init(ax::Scene *scene, int z) {
-    // Draw a single live pose at a time. Ghosts need less resolution.
-    resolution = z == 2 ? 1 : 2;
+void CatRig::init(ax::Scene *scene, int z, int pixelsPerUnit) {
+    resolution = pixelsPerUnit;
     surface = ax::RenderTexture::create(272 * resolution, 192 * resolution);
     surface->getSprite()->setPosition(0, 0);
     surface->getSprite()->setAnchorPoint({132.f / 272, 44.f / 192});

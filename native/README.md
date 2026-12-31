@@ -7,13 +7,14 @@ Windows x64 和 WebAssembly 客户端共用 Axmol 2.11.9 LTS 和 60 Hz 战斗逻
 Windows 和 WebAssembly 共用 `native/config/` 下的配置。
 
 - [skills.json](config/skills.json) 按 `heroType` 设置英雄属性、技能和动画帧率。
+- 技能音效按角色存放在 [native/assets/sounds/](assets/sounds/) 下。可选的 `sound` 字段填写相对 `native/assets/` 的路径，例如 `"sound": "sounds/orange/ha_7.ogg"`。支持 Ogg Vorbis、PCM WAV 和 MP3。Windows 版将音效复制到 `Content/sounds/`，网页版将其打包进 `CloudMeadow.data`。两端都会预载音效，默认在施放开始时播放一次。设置 `"soundAfterWindup": true` 后，音效在前摇结束时播放，前摇被打断则不播放。
 - [arena.json](config/arena.json) 设置平台位置和各房间的练习命数。联机命数和时长由 Go 服务端下发。
 
 修改后运行 `native/build.ps1` 构建 Windows 版，或双击 `native/build-web.cmd` 构建 WebAssembly 版。请勿使用 `-SkipExport`，它会沿用上次编译的规则。不同版本一起联机时，请确保参战客户端的战斗和地图数值一致。
 
 ## 在浏览器里运行
 
-在源码目录双击 `native/start-web.cmd`。脚本打开 [本机游戏](http://127.0.0.1:8090/)，按 Enter 练习，按 M 匹配。请使用支持 WebGL 2 的浏览器。脚本会复用本机 9000 端口的 Go 服，端口空闲时会编译并启动本机测试服。结束时双击 `native/stop-web.cmd`，它只关闭脚本启动的进程。浏览器后台标签页可能暂停渲染，同机联机时请并排打开两个可见窗口。
+在源码目录双击 `native/start-web.cmd`。脚本打开 [本机游戏](http://127.0.0.1:8090/)，点击「开始游戏」进入选角，选好后按 Enter 练习或按 M 匹配。请使用支持 WebGL 2 的浏览器。脚本会复用本机 9000 端口的 Go 服，端口空闲时会编译并启动本机测试服。结束时双击 `native/stop-web.cmd`，它只关闭脚本启动的进程。浏览器后台标签页可能暂停渲染，同机联机时请并排打开两个可见窗口。
 
 修改代码或素材后双击 `native/build-web.cmd`，等待出现 Ready 提示，再刷新页面。构建依赖 Axmol 2.11.9、Emscripten、CMake、Ninja 和 Go 1.25。本机使用 D:/Work/emsdk 下的 Emscripten 4.0.11。其他位置可以设置 EMSDK 或使用以下命令。
 
@@ -39,7 +40,7 @@ $env:PORT = '8090'
 要强制重新编译网页版，双击 `native/rebuild-web.cmd`。它会重新编译 `native/config/` 下的配置并加载 `native/assets/` 下的美术资源，重新编译全部游戏 C++ 源文件，复用引擎缓存，更新 `native/release/web/` 和 `native/CloudMeadow-web.zip`。脚本不会启动或重启服务。已开服时，构建成功后让所有玩家按 Ctrl + F5 刷新页面。未开服时，按下方步骤启动。
 
 1. 主机双击 `native/start-lan.cmd`，把打开的网页地址发给同一局域网的玩家。例如主机 IPv4 为 192.168.2.81 时，访问 `http://192.168.2.81:8090/`。其他电脑只需浏览器，无需拷贝游戏或启动服务器。
-2. 每人选择英雄，选相同人数的房间，按 M 或点击「联机匹配」。1v1 需要 2 人，2v2 需要 4 人，3v3 需要 6 人。系统自动匹配，没有房间码。保持游戏窗口可见。
+2. 每人选择英雄，选相同人数的房间，按 M 或点击「联机对战」。1v1 需要 2 人，2v2 需要 4 人，3v3 需要 6 人。系统自动匹配，没有房间码。保持游戏窗口可见。
 3. 双击 `native/stop-web.cmd` 停止脚本启动的服务。双击 `native/start-web.cmd` 可切回仅本机访问。切换模式会重启网页服务并断开当前浏览器连接，独立启动的 Go 服务会保留。
 
 局域网模式只接受所选网卡同一 IPv4 子网内的连接，同时保留本机 127.0.0.1 入口。自动选择时使用有 IPv4 网关的以太网或无线网卡。多网卡或无网关时可在仓库根目录指定主机的实际内网 IPv4。
@@ -52,8 +53,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File native/web.ps1 start -LanAdd
 
 ## 操作
 
-- 鼠标点击英雄或按 1 到 5、左右方向键选角。点击技能或按 J、K、L、U、I 查看说明。
-- R 切换房间人数，Enter 练习，M 联机。练习默认为一人对狸花猫，房间人数决定练习命数。
+- 首页点击「开始游戏」或按 Enter、空格进入选角。点击「操作指南」或按 F1 查看按键，V 开关音效。
+- 点击头像、左右箭头或按 1 到 5、左右方向键切换英雄。点击技能或按 J、K、L、U、I 预览动作、效果和冷却时间。可反复演示，预览不消耗对局资源。
+- 点击人数或按 R 切换房间。点击「单人练习」或按 Enter 对战狸花猫，房间人数决定练习命数。点击「联机对战」或按 M 开始匹配。选角时按 Esc 返回首页，本次运行会保留英雄和房间选择。
 - A、D 移动，W 跳跃，S 下蹲，S + W 穿过平台。J 普攻，K、U、I 专属技能，L 突进。
 - 练习中 B 开关陪练攻击，P 或 Esc 暂停。点击「换英雄」或在练习暂停后按 H 返回选角。联机中 Esc 取消或离开。结算时 Enter 再来一局。
 - F3 开关 Axmol 统计显示。战斗逻辑每秒 60 步，显示帧率由实际运行情况决定。
@@ -74,7 +76,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File native/build.ps1 -Test -Prev
 
 构建脚本读取 Hub 默认引擎路径，使用 `go run ./tools/rules` 在 `native/` 内将技能秒数换算为 60 Hz 帧数，生成 `Content/rules.json`。骨骼、皮肤和特效图集保存在 `assets/`，直接作为源素材维护。平台位置、尺寸和动画帧率由 C++ 读取配置。CMake 启用 Spine C++ 4.2 扩展，生成 `native/build/CloudMeadow.sln`。只改 C++ 时可加 `-SkipExport`。
 
-`-Test` 会逐帧比对连续模拟和从快照回滚后的 C++ 回放，并在本机 UDP 18946 端口短暂运行独立的 Go 测试服。-Preview 会运行发布程序，检查技能后迈步、骨骼变换回退重采样和六人同屏，截图保存在 native/build/preview。
+`-Test` 会逐帧比对连续模拟和从快照回滚后的 C++ 回放，并在本机 UDP 18946 端口短暂运行独立的 Go 测试服。`-Preview` 会运行发布程序，依次截图首页、操作指南、选角和技能预览，再检查技能后迈步、骨骼变换回退重采样和六人同屏。截图保存在 `native/build/preview/`。
 
 ## 移植范围
 

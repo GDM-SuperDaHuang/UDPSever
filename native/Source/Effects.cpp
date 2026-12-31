@@ -31,19 +31,20 @@ void Effects::add(const char *key, ax::Rect rect, float scale) {
     stamps.emplace(key, Stamp{rect, scale});
 }
 
-bool Effects::init(ax::Scene *scene, float unit) {
+bool Effects::init(ax::Scene *scene) {
     texture = ax::Director::getInstance()->getTextureCache()->addImage("effects.png");
     if (!texture || stamps.empty())
         return false;
     for (auto layer : {&back, &front}) {
         layer->root = ax::Node::create();
-        layer->root->setScale(unit);
         scene->addChild(layer->root, layer == &back ? 2 : 5);
     }
     return true;
 }
 
-void Effects::reset(float x, float y) {
+void Effects::reset(float x, float y, float unit) {
+    back.root->setScale(unit);
+    front.root->setScale(unit);
     back.reset(x, y);
     front.reset(x, y);
 }

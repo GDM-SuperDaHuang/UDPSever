@@ -31,6 +31,7 @@
         },
         "K": {
           "name": "哈气",
+          "sound": "sounds/orange/ha_7.ogg",
           "tip": "{durationSeconds} 秒内强化下一掌至 {damage}%",
           "windupSeconds": 0,
           "recoverySeconds": 0,
@@ -49,6 +50,7 @@
         },
         "U": {
           "name": "登天梯",
+          "sound": "sounds/orange/laowu_2_7.ogg",
           "tip": "无敌登梯，生命上限变为 {healthMultiplier} 倍至阵亡。保留血量比例，再恢复新上限的 {heal}%",
           "windupSeconds": 3.4,
           "recoverySeconds": 0,
@@ -120,6 +122,7 @@
         },
         "U": {
           "name": "棘背龙形态",
+          "sound": "sounds/tabby/laowu_2_1.ogg",
           "tip": "攻击力变为 {attackMultiplier} 倍，持续 {durationSeconds} 秒",
           "windupSeconds": 0,
           "recoverySeconds": 0,
@@ -129,6 +132,7 @@
         },
         "I": {
           "name": "狸花疯魔拳",
+          "sound": "sounds/tabby/fmz.wav",
           "tip": "锁定朝向连打 {hits} 拳，每拳挥出一道剑气",
           "windupSeconds": 0.1,
           "recoverySeconds": 1.3,
@@ -191,6 +195,7 @@
         },
         "U": {
           "name": "内个内个内个",
+          "sound": "sounds/milk/laowu_3_5.ogg",
           "tip": "连续释放 {hits} 次声波，造成僵直",
           "windupSeconds": 0.25,
           "recoverySeconds": 2,
@@ -203,6 +208,7 @@
         },
         "I": {
           "name": "自动吸附",
+          "sound": "sounds/milk/laowu_3_3-trim.wav",
           "tip": "跃起吸附敌人，强制对视 {recoverySeconds} 秒",
           "windupSeconds": 0.3,
           "recoverySeconds": 2,
@@ -272,6 +278,8 @@
         },
         "I": {
           "name": "摇臀伏击",
+          "sound": "sounds/calico/cc.mp3",
+          "soundAfterWindup": true,
           "tip": "蓄力扑向前方，击倒首个敌人",
           "windupSeconds": 0.6,
           "recoverySeconds": 0.65,

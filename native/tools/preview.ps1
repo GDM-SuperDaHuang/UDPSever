@@ -8,7 +8,7 @@ try {
         $game.Kill()
         throw 'Render test timed out'
     }
-    $shots = 'select','practice','ward','fury','slam','sound','suction','cleanse','odor',
+    $shots = 'title','guide','select','preview','practice','ward','fury','slam','sound','suction','cleanse','odor',
              'dash','pounce','hiss','ladder','climb','quake','rage','chew','strike','boost','stealth','counter','gold',
              'walk-hiss','walk-dragon','walk-rage','walk-rage-late','walk-chew','walk-stealth','walk-pounce',
              'walk-cleanse','walk-ward','walk-expired','six-rigs'
