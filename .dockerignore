@@ -14,6 +14,7 @@
 !native/release/web/CloudMeadow.data
 !native/release/web/*-LICENSE.txt
 **/Dockerfile
+app/udp/nginx.conf
 **/*_test.go
 **/*.exe
 **/*.log

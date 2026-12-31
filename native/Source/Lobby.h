@@ -18,8 +18,8 @@ class Lobby {
     int room() const { return size; }
     Choice key(ax::EventKeyboard::KeyCode key);
     void hover(ax::Vec2 point);
-    bool press(ax::Touch *touch);
-    Choice release(ax::Touch *touch);
+    bool press(int id, ax::Vec2 point);
+    Choice release(int id, ax::Vec2 point);
     void cancel();
 
   private:

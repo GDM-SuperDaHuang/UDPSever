@@ -4,9 +4,9 @@ services:
     container_name: udpgo-udp
     command: -room-config /config/room_durations.json
     restart: unless-stopped
-    ports: ["9000:9000/udp"]
+    ports: ["127.0.0.1:9000:9000/udp"]
     volumes:
-      - ./config:/config
+      - ./config:/config:ro
 
   udpgo-bridge:
     image: harbor.youdianqu.top/person/udpbridge1.0:latest
@@ -16,7 +16,7 @@ services:
     depends_on: [udpgo-udp]
     environment:
       UDP_HOST: udpgo-udp
-    ports: ["8181:8181"]
+    ports: ["127.0.0.1:8181:8181"]
 
 networks:
   default:

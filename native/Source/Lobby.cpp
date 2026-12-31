@@ -136,13 +136,13 @@ void Lobby::hover(Vec2 point) {
     }
 }
 
-bool Lobby::press(Touch *touch) {
+bool Lobby::press(int id, Vec2 point) {
     if (pointer != -1)
         return false;
-    hover(touch->getLocation());
+    hover(point);
     if (!hot)
         return false;
-    pointer = touch->getID();
+    pointer = id;
     pressed = hot;
     dirty = true;
     return true;
@@ -154,12 +154,12 @@ void Lobby::cancel() {
     dirty = true;
 }
 
-Lobby::Choice Lobby::release(Touch *touch) {
-    if (pointer != touch->getID())
+Lobby::Choice Lobby::release(int id, Vec2 point) {
+    if (pointer != id)
         return Stay;
     int action = pressed;
     cancel();
-    return action == hit(touch->getLocation()) ? act(action) : Stay;
+    return action == hit(point) ? act(action) : Stay;
 }
 
 Lobby::Choice Lobby::act(int action) {

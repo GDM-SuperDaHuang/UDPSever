@@ -63,38 +63,54 @@ app/udp  ──►  app/udp/handler  ──►  transport  ──►  pkg/protoc
 
 ### Docker Compose 部署
 
-两个服务使用已有的外部网络 `cat_pk_game_network`，无需 `.env`。如果是独立的新主机且还没有此网络，先运行 `docker network create cat_pk_game_network`。使用已有 Swarm 网络时，该网络需允许独立容器接入。
+网页版入口为 [基米斗](https://www.youdianqu.top/jmd/)。Nginx 在 Docker 宿主机上处理 HTTPS 和 WSS，Bridge 镜像自带网页资源。两个容器通过 `cat_pk_game_network` 通信，无需将网页复制到 `/var/games`。
+
+#### 在服务器上启动
+
+将 [docker-compose.yml](docker-compose.yml) 和 [config/room_durations.json](config/room_durations.json) 按目录结构放到服务器上。确认容器用户 `nobody` 能读取房间配置。在 Compose 文件所在目录执行下面的命令。若使用已有的 Swarm 网络，该网络需要允许独立容器接入。
+
+```sh
+docker network inspect cat_pk_game_network >/dev/null 2>&1 || docker network create cat_pk_game_network
+```
+
+使用 Harbor 上已发布的镜像时，按需执行 `docker login harbor.youdianqu.top`，然后运行 `docker compose pull`。使用离线包时，解压后执行 `docker image load -i udpgo-images.tar`，可跳过登录和拉取。两种方式准备好镜像后都执行以下命令。
+
+```sh
+docker compose up -d --pull never
+docker compose ps
+curl -fsSI http://127.0.0.1:8181/
+```
+
+#### 接入宿主机 Nginx
+
+将 [app/udp/nginx.conf](app/udp/nginx.conf) 中“基米斗”一段的三个 `location` 放到 `www.youdianqu.top` 监听 443 的 `server` 内。若使用离线包，可执行 `sudo install -D -m 0644 jmd.locations /etc/nginx/snippets/jmd.locations`，再在同一 `server` 中添加一行 `include /etc/nginx/snippets/jmd.locations;`。两种方式只选一种，保留官网和其他游戏的配置。
+
+- `/jmd` 跳转到 `/jmd/`。Nginx 去掉前缀后将页面和资源转给 `127.0.0.1:8181`。
+- 客户端连接 `wss://www.youdianqu.top/play`。Nginx 先校验域名和浏览器来源，再按 Bridge 的本机 HTTP 地址转发握手。保留根路径 `/play` 和来源校验，否则联机可能失败。
+
+```sh
+sudo nginx -t && sudo nginx -s reload
+curl -fsSI https://www.youdianqu.top/jmd/
+curl -fsSI https://www.youdianqu.top/jmd/CloudMeadow.wasm
+```
+
+两次请求应返回 200，WASM 的类型应为 `application/wasm`。打开两个浏览器窗口选同一 1v1 房间并匹配，开发者工具中的 `/play` 握手应返回 101。排查问题时执行 `docker compose logs --tail=100`。
+
+Compose 将 TCP 8181 和 UDP 9000 绑定到宿主机回环地址，网页对战只通过 Nginx 进入。远程 Windows 原生客户端需要 UDP 直连，可将 `127.0.0.1:9000:9000/udp` 中的地址改为宿主机的指定网卡 IPv4，限制允许访问的来源后重新部署。只修改房间配置时运行 `docker compose restart udpgo-udp`，重启会中断当前对局。
+
+#### 从源码构建镜像
 
 在仓库根目录可以分别构建两个镜像。仅构建 UDP 服务时无需准备 Web 客户端。构建 Bridge 前，请运行 [native/build-web.cmd](native/build-web.cmd) 或将 `CloudMeadow-web.zip` 解压到 `native/release/web/`。
 
 ```sh
-docker build -f app/udp/Dockerfile -t udpgo-udp:latest .
-docker build -f cmd/bridge/Dockerfile -t udpgo-bridge:latest .
+docker build -f app/udp/Dockerfile -t harbor.youdianqu.top/person/udp1.0:latest .
+docker build -f cmd/bridge/Dockerfile -t harbor.youdianqu.top/person/udpbridge1.0:latest .
 ```
 
-两个镜像准备好后，在仓库根目录用 Compose 启动服务。
+更新网页后需要重新构建 Bridge 镜像。要制作离线镜像包，在构建机上执行下列命令，将生成的文件与 Compose 文件和房间配置一起复制到同架构的服务器。
 
 ```sh
-docker compose up -d
-docker compose ps
-docker compose logs -f
-```
-
-- `udpgo-udp` 使用 UDP 9000。Compose 将 `docker-compose.yml` 同级的 `./config` 挂载到容器的 `/config`。房间配置不进入 Docker 构建上下文、镜像或 Go 可执行文件。启动前请确保容器用户 `nobody` 可读取 [room_durations.json](config/room_durations.json)，文件缺失或无效时服务会报错退出。
-- 首次切换到外部配置时，按上面的命令重新构建 UDP 镜像，再执行 `docker compose up -d udpgo-udp`。以后修改房间配置只需执行 `docker compose restart udpgo-udp`，重启会中断当前对局。
-- `udpgo-bridge` 托管 [WebAssembly 客户端](http://127.0.0.1:8181/) 并将同源 WebSocket `/play` 转发到 `udpgo-udp:9000`。更新网页构建产物后，按上面的命令重新构建 Bridge 镜像，再执行 `docker compose up -d udpgo-bridge`。
-
-容器使用 Go 代码中的默认监听端口。启动参数、服务地址和端口映射由 [docker-compose.yml](docker-compose.yml) 管理。修改宿主机端口时只需改 `ports` 映射左侧的数字，例如 `"28080:8181"` 和 `"29000:9000/udp"`，然后运行 `docker compose up -d`，无需重新构建镜像。
-
-端口默认发布到宿主机所有网卡，请限制在可信网络内使用。浏览器可用 localhost、回环地址或宿主机私有 IPv4 访问。仅本机使用时在映射前加 `127.0.0.1:`。
-
-#### 离线部署
-
-在构建机上用上面的两条 `docker build` 命令构建镜像，然后执行 `docker image save -o udpgo-images.tar udpgo-udp:latest udpgo-bridge:latest`。将镜像文件、`docker-compose.yml` 和 `config/room_durations.json` 按原目录结构复制到同架构目标机，或直接解压离线包。确认外部网络已存在后运行：
-
-```sh
-docker image load -i udpgo-images.tar
-docker compose up -d --pull never
+docker image save -o udpgo-images.tar harbor.youdianqu.top/person/udp1.0:latest harbor.youdianqu.top/person/udpbridge1.0:latest
 ```
 
 运行 `docker compose down` 可停止并移除容器，外部网络会保留。

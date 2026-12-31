@@ -8,18 +8,31 @@
 <style>
 *{box-sizing:border-box}
 [hidden]{display:none!important}
+html{--viewport-height:100vh;overflow:hidden;background:#142139}
+@supports (height:100dvh){html{--viewport-height:100dvh}}
 body{
+  --width:100vw;--height:var(--viewport-height);
   --top:env(safe-area-inset-top,0px);--bottom:env(safe-area-inset-bottom,0px);
   --left:env(safe-area-inset-left,0px);--right:env(safe-area-inset-right,0px);
   margin:0;padding:var(--top) var(--right) var(--bottom) var(--left);
   background:#142139;color:#fff9e5;display:grid;place-items:center;grid-template-columns:100%;
-  height:100vh;height:100dvh;overflow:hidden;overscroll-behavior:none;font-family:"Microsoft YaHei",sans-serif;
+  position:fixed;top:0;left:0;width:var(--width);height:var(--height);
+  overflow:hidden;overscroll-behavior:none;font-family:"Microsoft YaHei",sans-serif;
   -webkit-text-size-adjust:100%
 }
-#stage{position:relative;width:min(100%,calc((100dvh - var(--top) - var(--bottom)) * 16 / 9))}
+@media (orientation:portrait){
+  /* Rotate the entire touch UI, including the safe areas and the loading screen. */
+  body.touch{
+    --width:var(--viewport-height);--height:100vw;
+    --top:env(safe-area-inset-right,0px);--bottom:env(safe-area-inset-left,0px);
+    --left:env(safe-area-inset-top,0px);--right:env(safe-area-inset-bottom,0px);
+    transform-origin:0 0;transform:rotate(90deg) translateY(-100%)
+  }
+}
+#stage{position:relative;width:min(100%,calc((var(--height) - var(--top) - var(--bottom)) * 16 / 9))}
 canvas{display:block;width:100%!important;height:auto!important;aspect-ratio:16/9;outline:none;touch-action:none}
 #boot{position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:linear-gradient(#357fcc,#78d5ed);color:#182644}
-h1{letter-spacing:.28em;margin:0 0 .5em;font-size:clamp(36px,6vw,76px);color:#fff9e5;text-shadow:0 5px #182644}
+h1{letter-spacing:.28em;margin:0 0 .5em;font-size:clamp(36px,var(--width) * .06,76px);color:#fff9e5;text-shadow:0 5px #182644}
 progress{width:100%;height:13px;accent-color:#ffce53}
 
 /* The stage stays at 16:9. Both thumbs can reach into the side gutters. */
@@ -28,24 +41,24 @@ progress{width:100%;height:13px;accent-color:#ffce53}
 #surface{position:fixed;inset:0;touch-action:none}
 #pad button{font:inherit;color:inherit;padding:0;touch-action:none;appearance:none}
 #toolbar{position:absolute;top:2%;left:50%;transform:translateX(-50%);display:flex;gap:8px;
-  white-space:nowrap;font-size:clamp(12px,3.4dvh,18px);font-weight:bold}
+  white-space:nowrap;font-size:clamp(13px,var(--height) * .034,18px);font-weight:bold}
 #toolbar button{background:#182644e8;border:1px solid #fff9e588;border-radius:9px;
-  min-height:clamp(34px,9dvh,46px);padding:0 1em;box-shadow:0 2px #101d42b3}
+  min-height:clamp(40px,var(--height) * .1,48px);padding:0 1em;box-shadow:0 2px #101d42b3}
 #toolbar button:active,#toolbar button[aria-pressed=true]{background:#5ce5b2;color:#182644}
 #toolbar.online{left:auto;right:2%;top:11%;transform:none}
-#hint{position:fixed;left:max(17vw,calc(var(--left) + 65px));bottom:calc(var(--bottom) + 12dvh);
-  transform:translateX(-50%);font-weight:bold;font-size:clamp(12px,3.4dvh,16px);
+#hint{position:fixed;left:max(var(--width) * .17,var(--left) + 65px);bottom:calc(var(--bottom) + var(--height) * .12);
+  transform:translateX(-50%);font-weight:bold;font-size:clamp(12px,var(--height) * .034,16px);
   padding:.5em 1em;background:#14234499;border:1px solid #fff9e580;border-radius:2em;white-space:nowrap}
 #stick,#thumb{border-radius:50%;pointer-events:none;transform:translate(-50%,-50%)}
-#stick{position:fixed;width:clamp(104px,32dvh,156px);aspect-ratio:1;background:#10264855;
+#stick{position:fixed;width:clamp(104px,var(--height) * .32,156px);aspect-ratio:1;background:#10264855;
   border:2px solid #fff9e5c9;box-shadow:inset 0 0 0 5px #18264440,0 2px 6px #1323434d}
 #stick svg{display:block;width:100%;height:100%;fill:none;stroke:#fff9e5;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
 #thumb{position:absolute;width:46%;aspect-ratio:1;left:50%;top:50%;
   background:radial-gradient(circle at 46% 32%,#ffeb95,#ffc84ad9 68%,#f39a36de 72%);
   border:2px solid #fffde1;box-shadow:0 2px 0 2px #1826449c,0 4px 10px #18264460}
 #skills{
-  position:fixed;right:calc(var(--right) + max(12px,2.4vw));bottom:calc(var(--bottom) + max(10px,3dvh));
-  font-size:clamp(46px,min(15dvh,8.5vw),78px);width:3.8em;height:2.76em;pointer-events:none
+  position:fixed;right:calc(var(--right) + max(12px,var(--width) * .024));bottom:calc(var(--bottom) + max(10px,var(--height) * .03));
+  font-size:clamp(46px,min(var(--height) * .15,var(--width) * .085),78px);width:3.8em;height:2.76em;pointer-events:none
 }
 #skills button{
   --accent:#fff9e5;--size:1em;position:absolute;pointer-events:auto;display:flex;flex-direction:column;
@@ -74,26 +87,6 @@ progress{width:100%;height:13px;accent-color:#ffce53}
   -webkit-mask:radial-gradient(closest-side,transparent 90%,black 92%);mask:radial-gradient(closest-side,transparent 90%,black 92%)}
 #skills button.cooling::after{content:attr(data-seconds);position:absolute;inset:0;display:grid;place-items:center;
   border-radius:inherit;background:#101d42ca;font:bold .34em/1 sans-serif;font-variant-numeric:tabular-nums}
-@media (orientation:portrait){
-  body.touch:not(.playing) #stage::after{content:"横屏游玩可放大画面";position:absolute;top:calc(100% + 24px);
-    width:100%;text-align:center;color:#bbe6f2;font-size:14px}
-  body.playing{--deck:min(48dvh,calc(100dvh - var(--top) - var(--bottom) - 56.25vw),480px);
-    background:linear-gradient(#0d1931,#253f63)}
-  body.playing #stage{margin-bottom:var(--deck)}
-  #toolbar,#toolbar.online{top:calc(100% + 14px);left:50%;right:auto;width:max-content;transform:translateX(-50%);font-size:14px}
-  #toolbar button{min-height:42px}
-  #skills,#hint{position:absolute;top:calc(100% + var(--deck) * .64);bottom:auto}
-  #skills{font-size:clamp(44px,min(16vw,var(--deck) * .19),80px);width:2.85em;height:3.86em;
-    right:2.5%;transform:translateY(-50%)}
-  #skills #attack{right:.09em;bottom:1.24em}
-  #skills #dash{right:.28em;bottom:.04em}
-  #skills #special{right:1.56em;bottom:.12em}
-  #skills #power{right:1.82em;bottom:1.43em}
-  #skills #ultimate{right:1.56em;bottom:2.74em}
-  #skills #jump{right:.24em;bottom:2.74em}
-  #hint{left:24%;transform:translate(-50%,-50%);font-size:13px}
-  #stick{width:clamp(98px,31vw,150px)}
-}
 </style>
 </head>
 <body>
@@ -131,6 +124,19 @@ const statusText=document.getElementById('message');
 function createTouchPad(){
   if(!matchMedia('(pointer: coarse)').matches && !(navigator.maxTouchPoints && matchMedia('(hover: none)').matches)) return null;
   document.body.classList.add('touch');
+  const portrait=matchMedia('(orientation:portrait)');
+  // Fullscreen needs a user gesture. CSS also covers browsers without either API.
+  screenCanvas.addEventListener('touchend',async()=>{
+    const root=document.documentElement;
+    try{
+      if(document.fullscreenEnabled) await root.requestFullscreen({navigationUI:'hide'});
+      else if(document.webkitFullscreenEnabled) await root.webkitRequestFullscreen();
+    }catch{} // The browser may disallow fullscreen in an embedded page.
+    try{await screen.orientation?.lock?.('landscape')}catch{} // Keep the rotated layout.
+  },{once:true,passive:true});
+  function localPoint(e){
+    return portrait.matches ? {x:e.clientY,y:innerWidth-e.clientX} : {x:e.clientX,y:e.clientY};
+  }
   const byId=id=>document.getElementById(id);
   const pad=byId('pad'),stick=byId('stick'),thumb=byId('thumb'),hint=byId('hint');
   const toolbar=byId('toolbar'),spar=byId('spar'),pause=byId('pause'),back=byId('back');
@@ -158,8 +164,8 @@ function createTouchPad(){
     direction=0;
     if(!pad.hidden) send();
   }
-  function steer(e){
-    const dx=e.clientX-origin.x,dy=e.clientY-origin.y;
+  function steer(point){
+    const dx=point.x-origin.x,dy=point.y-origin.y;
     const scale=Math.max(origin.radius,Math.hypot(dx,dy));
     const x=dx/scale,y=dy/scale;
     thumb.style.left=(50+32*x)+'%';
@@ -177,18 +183,19 @@ function createTouchPad(){
       button.classList.add('held');
       send();
     }else{
-      if(origin || e.clientX>innerWidth/2) return;
+      const point=localPoint(e);
+      if(origin || point.x>document.body.clientWidth/2) return;
       stick.hidden=false;
       hint.hidden=true;
-      stick.style.left=e.clientX+'px';
-      stick.style.top=e.clientY+'px';
-      origin={id:e.pointerId,x:e.clientX,y:e.clientY,radius:stick.offsetWidth*.32};
-      steer(e);
+      stick.style.left=point.x+'px';
+      stick.style.top=point.y+'px';
+      origin={id:e.pointerId,x:point.x,y:point.y,radius:stick.offsetWidth*.32};
+      steer(point);
     }
     e.preventDefault();
     pad.setPointerCapture(e.pointerId);
   });
-  pad.addEventListener('pointermove',e=>{if(e.pointerId===origin?.id) steer(e)});
+  pad.addEventListener('pointermove',e=>{if(e.pointerId===origin?.id) steer(localPoint(e))});
   function release(e){
     if(e.pointerId===origin?.id){
       origin=null;
@@ -219,6 +226,7 @@ function createTouchPad(){
     });
   }
   return {
+    rotated(){return portrait.matches},
     skill(i,name,cd){
       const key=keys[i];
       key.bit=16<<i;
@@ -232,7 +240,6 @@ function createTouchPad(){
       }
     },
     show(online,pauseId,backId,sparId){
-      document.body.classList.add('playing');
       toolbar.classList.toggle('online',!!online);
       pause.hidden=spar.hidden=!!online;
       back.textContent=online?'离开':'换英雄';
@@ -244,7 +251,6 @@ function createTouchPad(){
     hide(){
       pad.hidden=true;
       reset();
-      document.body.classList.remove('playing');
     },
     update(frame,ready,attacking,alive,drop){
       if(enabled!==!!alive){

@@ -71,6 +71,15 @@ class Arena final : public Scene {
     int captureStep = 0;
     Team &players() { return online ? online->players : practice; }
     int slot() const { return online ? online->slot : 0; }
+    Vec2 gamePoint(Vec2 point) const {
+#ifdef __EMSCRIPTEN__
+        // Axmol maps the canvas bounding box to 1280x720 with a bottom-left origin.
+        // Undo the shell's clockwise rotation when the browser stays in portrait.
+        if (mobile && EM_ASM_INT({ return Module['pad'].rotated(); }))
+            return {(720.f - point.y) * (1280.f / 720.f), point.x * (720.f / 1280.f)};
+#endif
+        return point;
+    }
     void rect(DrawNode *d, float x, float y, float w, float h, int c, float opacity = 1) {
         if (w > 0 && h > 0)
             d->drawSolidRect({x, y}, {x + w, y + h}, tint(c, opacity));
@@ -593,18 +602,19 @@ class Arena final : public Scene {
         auto mouse = EventListenerMouse::create();
         mouse->onMouseMove = [this](EventMouse *e) {
             if (page == Menu)
-                lobby.hover(e->getLocation());
+                lobby.hover(gamePoint(e->getLocation()));
             return false;
         };
         _eventDispatcher->addEventListenerWithSceneGraphPriority(mouse, this);
         auto pointer = EventListenerTouchOneByOne::create();
         pointer->onTouchBegan = [this](Touch *t, Event *) {
+            const auto point = gamePoint(t->getLocation());
             if (page == Menu)
-                return lobby.press(t);
+                return lobby.press(t->getID(), point);
             if (page != drawnPage || paused != drawnPaused)
                 return false;
             for (auto b : buttonsUI)
-                if (b.area.containsPoint(t->getLocation())) {
+                if (b.area.containsPoint(point)) {
                     if (page == Play && !paused && b.action >= Use) {
                         touches[t->getID()] = 16 << (b.action - Use);
                         input();
@@ -616,11 +626,11 @@ class Arena final : public Scene {
         };
         pointer->onTouchMoved = [this](Touch *t, Event *) {
             if (page == Menu)
-                lobby.hover(t->getLocation());
+                lobby.hover(gamePoint(t->getLocation()));
         };
         pointer->onTouchEnded = [this](Touch *t, Event *) {
             if (page == Menu)
-                choose(lobby.release(t));
+                choose(lobby.release(t->getID(), gamePoint(t->getLocation())));
             else {
                 touches.erase(t->getID());
                 input();
