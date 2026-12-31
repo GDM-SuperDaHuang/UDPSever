@@ -1,0 +1,77 @@
+# Go 编译产物
+/bin/
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# 在仓库根目录或各命令目录执行 go build 生成的无扩展名程序
+/udp
+/bridge
+/udpclient
+/rules
+/meadow-bridge
+/meadow-relay
+/app/udp/udp
+/cmd/bridge/bridge
+/cmd/udpclient/udpclient
+
+# 测试与覆盖率
+*.coverprofile
+coverage.html
+/coverage/
+
+# 依赖与工作区
+/vendor/
+go.work
+go.work.sum
+
+# 调试
+__debug_bin*
+*.pprof
+*.prof
+*.trace
+core
+!core/
+core.[0-9]*
+
+# 日志与临时文件
+*.log
+/logs/
+/tmp/
+*.pid
+*.tmp
+
+# Docker 离线部署包
+/udpgo-images.tar
+/udpgo-compose-*.zip
+
+# 本地配置与密钥，保留可共享的环境变量模板
+.env
+.env.*
+!.env.example
+!.env.sample
+*.local
+*.local.*
+*.pem
+*.key
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+out/
+.vscode/
+.vs/
+
+# 系统与编辑器临时文件
+.DS_Store
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+*.swp
+*.swo
+*~

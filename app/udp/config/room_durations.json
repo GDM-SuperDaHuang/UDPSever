@@ -1,0 +1,5 @@
+{
+  "1": {"playerCount": 2, "durationSeconds": 90, "maxLives": 3},
+  "2": {"playerCount": 4, "durationSeconds": 150, "maxLives": 4},
+  "3": {"playerCount": 6, "durationSeconds": 240, "maxLives": 5}
+}

@@ -1,0 +1,95 @@
+package transport
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"sync"
+	"syscall"
+
+	"udpGo/pkg/protocol"
+)
+
+var errSenderClosed = errors.New("transport: sender closed")
+
+// udpSender 通过监听 socket 的复制句柄发包，保证所有回包 / 广播的源地址端口
+// 与服务器监听端口一致（客户端使用 connected UDP socket 时只会接收该端口的数据）。
+// sendto 针对同一 UDP socket 可被多个 goroutine 并发调用，满足 Sender 的并发安全要求。
+type udpSender struct {
+	fd    int
+	magic uint16
+	ipv6  bool // 监听 socket 是否为 IPv6（含 IPv4-mapped 双栈），决定目的地址用哪种 sockaddr
+
+	mu     sync.RWMutex
+	closed bool
+}
+
+func (s *udpSender) Send(addr *net.UDPAddr, msgType uint8, uid uint64, sequence uint32, body []byte) error {
+	if addr == nil {
+		return errors.New("transport: nil remote addr")
+	}
+	sa, err := udpAddrToSockaddr(addr, s.ipv6)
+	if err != nil {
+		return err
+	}
+	pkt, err := protocol.Encode(&protocol.Message{
+		Header: protocol.MessageHeader{
+			Magic:    s.magic,
+			MsgType:  msgType,
+			Uid:      uid,
+			Sequence: sequence,
+		},
+		Body: body,
+	})
+	if err != nil {
+		return fmt.Errorf("transport: encode message: %w", err)
+	}
+
+	// 读锁保护 fd：Close 会等所有在途发送结束后再关闭句柄，避免关闭后 fd 被复用
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.closed {
+		return errSenderClosed
+	}
+	if err := sendto(s.fd, pkt, sa); err != nil {
+		return fmt.Errorf("transport: send to %s: %w", addr, err)
+	}
+	return nil
+}
+
+func (s *udpSender) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil
+	}
+	s.closed = true
+	return closeFD(s.fd)
+}
+
+// udpAddrToSockaddr 把 *net.UDPAddr 转成与监听 socket 地址族匹配的 syscall.Sockaddr。
+// ipv6 为 true 时（IPv6 / 双栈监听 socket）一律使用 SockaddrInet6，
+// IPv4 地址会以 IPv4-mapped IPv6（::ffff:a.b.c.d）形式发送；否则只接受 IPv4。
+func udpAddrToSockaddr(addr *net.UDPAddr, ipv6 bool) (syscall.Sockaddr, error) {
+	if ipv6 {
+		ip16 := addr.IP.To16()
+		if ip16 == nil {
+			return nil, fmt.Errorf("transport: invalid udp addr %v", addr)
+		}
+		sa := &syscall.SockaddrInet6{Port: addr.Port}
+		copy(sa.Addr[:], ip16)
+		if addr.Zone != "" {
+			if iface, err := net.InterfaceByName(addr.Zone); err == nil {
+				sa.ZoneId = uint32(iface.Index)
+			}
+		}
+		return sa, nil
+	}
+	ip4 := addr.IP.To4()
+	if ip4 == nil {
+		return nil, fmt.Errorf("transport: invalid udp addr %v", addr)
+	}
+	sa := &syscall.SockaddrInet4{Port: addr.Port}
+	copy(sa.Addr[:], ip4)
+	return sa, nil
+}

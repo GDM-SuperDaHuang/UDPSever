@@ -1,0 +1,16 @@
+# Axmol Hub 与 CMake 本地配置
+/.axmol-hub.json
+/CMakeUserPresets.json
+
+# 构建目录与生成的资源
+/build/
+/build-*/
+/cmake-build-*/
+/Content/
+/rules
+/tools/rules/rules
+
+# Windows 和 Web 发布产物
+/release/
+/CloudMeadow-*.zip
+

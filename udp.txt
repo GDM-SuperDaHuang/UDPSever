@@ -1,0 +1,32 @@
+// 消息头
+type MessageHeader struct {
+    Magic     uint16 // 消息标识，防止外来信息干扰，确认这本游戏的标识
+    MsgType   uint8  // 消息类型，根据id解包消息体
+    Uid       uint64 //我是谁。
+    Sequence  uint32 //客户端使用，服务只管转发； 序列号，会自增，检测 UDP 包是否重复，丢失
+    // Ack       uint32 //
+    // AckBits   uint32 //
+}
+
+// 整一个消息
+type Message struct {
+ Header  MessageHeader
+ Body []byte // 消息体 protobuf
+}
+
+//********************************************** Input proto管理层 *********************************
+// 匹配信息
+type Match struct {
+    Players []Player
+}
+
+//玩家信息
+type Player struct {
+    Uid uint64 // 玩家id
+    RemoteAddr *net.UDPAddr // 玩家ip，端口信息
+}
+
+
+
+
+

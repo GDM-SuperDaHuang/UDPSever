@@ -1,0 +1,100 @@
+syntax = "proto3";
+package input;
+option go_package = "udpGo/protobuf/pbGo";
+
+// udp 专用
+//如果我需要一个udp服务器设计，设计一个多人实时pk的游戏,如3v3，
+//帧调度流程：固定 60Hz，不断产生帧号，收集同一帧号的玩家数据，合并起来在固定的帧提交时间提交，广播给客户端。
+//如果收集到的帧号小于最新帧号，直接广播转发。
+//服务器保存最新的64帧
+
+
+// 匹配请求，每个 Match一个运行一个go coroutine
+message MatchReq {
+    uint32 roomType =1;  // 房间类型
+    uint32 heroType = 2; // 与 PlayerInfo 一致，未指定时默认橘猫
+}
+message MatchResq {
+    uint32 MatchID =1;  // 匹配id,找到其他待广播的客户端
+    uint32 StartFrame = 2; // 开始帧号,
+    int64 ServerTime = 3;  // 服务器当前时间戳,客户端需要和它一致
+    int64 StartTime = 4;  //  服务器约定的战斗开始时间戳
+    uint32 duration_seconds = 5; // 本局战斗时长（秒），0 表示未下发
+    uint32 max_lives = 6; // 每人总命数，包含初始生命
+}
+
+// 玩家信息
+message PlayerInfo {
+    int64 uid = 1;  // 玩家id
+    uint32 heroType = 2; // 0 空位，1 橘猫，2 狸花猫，3 牛奶猫，4 三花猫，5 蓝猫
+    uint32 DeathNum = 3; //死亡次数
+}
+
+// udp不保证可达,需要所有客户端都确认加入
+message ReadyReq {
+    uint32 MatchID = 1; // 必填，重试时沿用原对局 ID
+}
+message ReadyResq { // 服务器广播客户端,StartTime 之前的1s,都没有准备好则全部为false
+    repeated PlayerInfo playerInfos = 1; // 按席位顺序，前半队蓝方，后半队红方。准备超时时所有 uid 为 0
+    uint32 MatchID = 2;
+}
+
+
+// 客户端 → 服务器
+message InputReq {
+    uint32 MatchID =1;  // 匹配id,找到其他待广播的客户端
+    uint32 recover_from = 2; // 可选，从该帧起单播补发一组历史帧，0 表示不请求
+    repeated FrameInput Inputs =4;  // 当前帧 + 历史冗余帧,默认4帧(1帧当前+3帧历史)
+}
+
+message FrameInput {
+    uint32 Frame =1; // 战斗逻辑帧，服务器需要收集相同战斗逻辑帧进行转发
+    // 位 0~3 对应 W、S、A、D；位 4~8 对应 J、K、L、U、I，仅按下当帧置位。
+    uint32 input =2;
+}
+
+// 一帧完整的 多名 玩家输入
+message SyncFrame {
+    uint32 frame = 1;
+    repeated uint32 inputs = 2; // 按房间人数排列，下标对应 ReadyResq 中的玩家位置
+}
+
+// 服务器 → 全部多名客户端
+// 服务器广播给客户端的帧同步消息
+message FrameSyncPacket {
+    // 服务器最新连续提交的帧号
+    uint32 server_frame = 1;
+    // 最近 4 帧权威输入，一帧最新+3帧历史
+    repeated SyncFrame frames = 2;
+    uint32 MatchID = 3;
+    uint32 stable_frame = 4; // 这帧及之前的输入不再接受迟到补全
+}
+
+
+// 房间对局信息
+message RoomInfo {
+    uint32 MatchID =1;
+    repeated PlayerInfo PlayerInfo = 2; // 对局玩家信息
+}
+
+
+// 限命房间上报稳定帧的全员余命，按席位顺序。旧房间仅使用 roomInfo。
+message EndReq {
+    RoomInfo roomInfo = 1;
+    uint32 result_frame = 2;
+    repeated uint32 lives = 3;
+}
+// 对局结束时服务器广播给全体玩家。客户端只接受当前对局的结束消息。
+message EndResq {
+    enum Reason {
+        UNKNOWN = 0;
+        TIMEOUT = 1;
+        CLIENT = 2; // 本局玩家请求结束
+        ELIMINATION = 3;
+    }
+    uint32 MatchID = 1;
+    uint32 endFrame = 2; // 最后提交的逻辑帧
+    Reason reason = 3;
+    repeated uint32 lives = 4;
+    repeated SyncFrame frames = 5; // 时间到时随包附上最近输入，避免尾帧乱序
+}

@@ -1,0 +1,28 @@
+services:
+  udpgo-udp:
+    image: udpgo-udp:latest
+    container_name: udpgo-udp
+    build: { context: ., target: udp }
+    restart: unless-stopped
+    ports:
+      - "9000:9000/udp"
+    volumes:
+      - ./app/udp/config:/app/config:ro
+    networks:
+      - smash_game_network
+
+  udpgo-bridge:
+    image: udpgo-bridge:latest
+    container_name: udpgo-bridge
+    build: { context: ., target: bridge }
+    restart: unless-stopped
+    depends_on:
+      - udpgo-udp
+    ports:
+      - "8181:8181"
+    networks:
+      - smash_game_network
+
+networks:
+  smash_game_network:
+    external: true

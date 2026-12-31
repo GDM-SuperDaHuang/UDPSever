@@ -1,0 +1,8 @@
+{
+  "practiceLives": { "1": 3, "2": 4, "3": 5 },
+  "platforms": [
+    { "left": 62, "right": 164, "height": 49 },
+    { "left": 190, "right": 290, "height": 94 },
+    { "left": 316, "right": 418, "height": 49 }
+  ]
+}
