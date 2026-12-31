@@ -13,7 +13,7 @@ import (
 )
 
 // Request 一条已通过魔数校验、解码完成的 UDP 请求。
-// Body 是独立拷贝，Handler 内可以安全地同步解析；Handle 返回后不要再持有 Body。
+// Body 和 From 只在 Handle 调用期间有效，只读。异步使用时须自行复制，包括 From.IP。
 type Request struct {
 	Header protocol.MessageHeader
 	Body   []byte

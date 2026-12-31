@@ -1,5 +1,7 @@
 #include "CatRig.h"
 
+#include <tuple>
+
 namespace meadow {
 namespace {
 using namespace ax;
@@ -15,6 +17,13 @@ void line(DrawNode *d, Vec2 a, Vec2 b, float width, int color) {
 }
 Vec2 local(spine::Bone &b, float x, float y) {
     return {b.getWorldX() + b.getA() * x + b.getB() * y, b.getWorldY() + b.getC() * x + b.getD() * y};
+}
+// Include all pose/paint inputs that can change on a rollback of the same frame.
+// Placement, facing, tint and opacity are still applied on every draw.
+auto poseInputs(const Player &p) {
+    return std::tie(p.id, p.x, p.y, p.vy, p.platform, p.walking, p.walkBlend, p.crouchTicks,
+                    p.state, p.until, p.combo, p.cast.key, p.cast.start, p.cast.end, p.fx.type,
+                    p.fx.start, p.fx.end, p.fx.x, p.chew, p.stealth, p.dragon, p.rage);
 }
 } // namespace
 
@@ -49,7 +58,7 @@ void CatRig::init(ax::Scene *scene, int z) {
     front = layer();
 }
 
-void CatRig::attach(ax::Sprite *sprite, const char *name, const char *joint) {
+void CatRig::attach(ax::Sprite *sprite, const char *name, spine::Bone *joint) {
     auto &part = model->parts.at(name);
     if (sprite->getTexture() != model->texture)
         sprite->setTexture(model->texture);
@@ -57,14 +66,14 @@ void CatRig::attach(ax::Sprite *sprite, const char *name, const char *joint) {
     sprite->setAnchorPoint(part.pivot);
     sprite->setScale(1 / model->density);
     sprite->setPosition(point(joint));
-    sprite->setRotation(-bone(joint).getWorldRotationX());
+    sprite->setRotation(-joint->getWorldRotationX());
 }
 
 // The lower segment ends on the IK target even when a stretched leg rotates.
 // Keep bent knees above the floor in prone and grooming poses.
-void CatRig::leg(ax::DrawNode *d, const Player &p, const std::string &joint, bool rear, bool distant) {
-    auto base = point(joint), knee = point(joint + "Lower"), toe = point(joint + "Paw");
-    const bool raised = groom && joint == "hindFar";
+void CatRig::leg(ax::DrawNode *d, const Player &p, const Limb &joint, bool rear, bool distant) {
+    auto base = point(joint.base), knee = point(joint.lower), toe = point(joint.paw);
+    const bool raised = groom && rear && distant;
     if (groom || p.state == Down || p.state == Rise)
         knee.y = std::max(knee.y, rear ? 10.f : 7.f);
     const auto *colors = model->colors;
@@ -98,12 +107,12 @@ void CatRig::leg(ax::DrawNode *d, const Player &p, const std::string &joint, boo
         return;
     oval(d, base + Vec2(0, 1), thigh * .58f, thigh * .6f, coat);
     if (p.id == tabby || p.id == blue || (p.id == orange && rear)) {
-        auto &b = bone(joint);
+        auto &b = *joint.base;
         for (float x : {3.f, 9.f})
             line(d, local(b, x, -thigh * .36f), local(b, x + 1, 0), 2.7f, colors[1]);
     }
     if (p.id == tabby && !rear) {
-        auto &b = bone("frontLower");
+        auto &b = *joints.front.lower;
         line(d, local(b, 8, -4), local(b, 8, 4), 6, colors[1]);
         line(d, local(b, 9, -4), local(b, 9, 4), 2, 0xffba32);
     }
@@ -118,8 +127,8 @@ void CatRig::paint(const Player &p, int f, int slot) {
     const auto *coat = model->colors;
     Vec2 tail[8];
     for (int i = 0; i < 7; i++)
-        tail[i] = point("tail" + std::to_string(i));
-    tail[7] = local(bone("tail6"), bone("tail6").getData().getLength(), 0);
+        tail[i] = point(joints.tail[i]);
+    tail[7] = local(*joints.tail[6], joints.tail[6]->getData().getLength(), 0);
     for (bool edge : {true, false}) {
         for (int i = 0; i < 7; i++) {
             constexpr float blueWidth[] = {13, 16, 18, 19, 19, 18, 16};
@@ -141,24 +150,24 @@ void CatRig::paint(const Player &p, int f, int slot) {
             line(back, tail[i], tail[i + 1], width + (edge ? 3.7f : 0), edge ? ink : color);
         }
     }
-    leg(back, p, "hindFar", true, true);
+    leg(back, p, joints.hindFar, true, true);
     if (!farPaw)
-        leg(back, p, "frontFar", false, true);
-    attach(body, arch > .42f ? "arch" : "body", "body");
-    leg(middle, p, "hind", true, false);
+        leg(back, p, joints.frontFar, false, true);
+    attach(body, arch > .42f ? "arch" : "body", joints.body);
+    leg(middle, p, joints.hind, true, false);
     if (!striking || farPaw)
-        leg(middle, p, "front", false, false);
+        leg(middle, p, joints.front, false, false);
 
     constexpr int scarves[] = {0xee3e32, 0x2353dd, 0x963ce1, 0x009b86, 0xff971a, 0xeb3678};
     const int cloth = scarves[slot];
-    auto &scarf = bone("scarf");
-    auto &bell = bone("bell");
+    auto &scarf = *joints.scarf;
+    auto &bell = *joints.bell;
     for (bool edge : {true, false}) {
         const int color = edge ? ink : cloth;
-        line(middle, point("scarf"), point("bell"), edge ? 9 : 6, color);
-        line(middle, point("scarf"), local(scarf, 19, 1), edge ? 11 : 8, color);
+        line(middle, point(joints.scarf), point(joints.bell), edge ? 9 : 6, color);
+        line(middle, point(joints.scarf), local(scarf, 19, 1), edge ? 11 : 8, color);
         if (p.id != orange)
-            line(middle, point("streamer"), local(bone("streamer"), 14, 0), edge ? 9 : 6, color);
+            line(middle, point(joints.streamer), local(*joints.streamer, 14, 0), edge ? 9 : 6, color);
         else
             line(middle, local(scarf, 13, 0), local(scarf, 24, -3), edge ? 8 : 5, color);
     }
@@ -169,16 +178,16 @@ void CatRig::paint(const Player &p, int f, int slot) {
     for (auto s : {ear, farEar, ornament})
         s->setVisible(p.id != orange);
     if (p.id != orange) {
-        attach(farEar, "farEar", "farEar");
-        attach(ear, "ear", "ear");
-        attach(ornament, "ornament", "ornament");
+        attach(farEar, "farEar", joints.farEar);
+        attach(ear, "ear", joints.ear);
+        attach(ornament, "ornament", joints.ornament);
     }
-    attach(head, expression, "head");
+    attach(head, expression, joints.head);
     if (striking)
-        leg(front, p, farPaw ? "frontFar" : "front", false, farPaw);
+        leg(front, p, farPaw ? joints.frontFar : joints.front, false, farPaw);
     if (p.chew > f && !p.state && (p.cast.key == None || p.cast.key == K)) {
         float r = 4 + 10 * std::sin(((p.chew - f) % 48) * (3.14159265f / 48));
-        auto o = local(bone("head"), 26 + r, 1);
+        auto o = local(*joints.head, 26 + r, 1);
         oval(front, o, r + 1, r + 1, 0xc13476);
         oval(front, o, r, r, 0xff80b9);
         oval(front, o + Vec2(-.28f * r, .49f * r), .38f * r, .19f * r, 0xffe9fd);
@@ -197,20 +206,22 @@ void CatRig::draw(CatModels &models, const Rules &rules, const Player &p, int f,
     if (model != &models[p.id]) {
         model = &models[p.id];
         skeleton = std::make_unique<spine::Skeleton>(model->data.get());
-        bones.clear();
-        auto &list = skeleton->getBones();
-        for (size_t i = 0; i < list.size(); ++i)
-            bones.emplace(list[i]->getData().getName().buffer(), list[i]);
+        bindJoints();
+        paintedFrame = -1;
     }
-    pose(p, rules, f);
-    paint(p, f, slot);
-    // Subtract animated root travel before compositing so the entire climb
-    // fits in the same surface. Opacity applies once, after all parts overlap.
-    Vec2 origin = point("root");
-    root->setPosition((Vec2(132, 44) - origin) * float(resolution));
-    surface->beginWithClear(0, 0, 0, 0);
-    root->visit(Director::getInstance()->getRenderer(), Mat4::IDENTITY, Node::FLAGS_TRANSFORM_DIRTY);
-    surface->end();
+    if (paintedFrame != f || paintedSlot != slot || poseInputs(paintedPlayer) != poseInputs(p)) {
+        pose(p, rules, f);
+        paint(p, f, slot);
+        // Subtract animated root travel before compositing so the entire climb fits.
+        root->setPosition((Vec2(132, 44) - point(joints.root)) * float(resolution));
+        surface->beginWithClear(0, 0, 0, 0);
+        root->visit(Director::getInstance()->getRenderer(), Mat4::IDENTITY, Node::FLAGS_TRANSFORM_DIRTY);
+        surface->end();
+        paintedFrame = f;
+        paintedSlot = slot;
+        paintedPlayer = p;
+    }
+    Vec2 origin = point(joints.root);
     float scale = zoom * model->scale;
     surface->setPosition(x + origin.x * scale * p.face, y + origin.y * scale);
     surface->setRotation(p.state == Air ? 38.f * p.face : 0);

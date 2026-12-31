@@ -4,6 +4,7 @@
 !app/udp/**
 !cmd/bridge/**
 !common/**
+!internal/inputwire/**
 !pkg/**
 !protobuf/**
 !transport/**

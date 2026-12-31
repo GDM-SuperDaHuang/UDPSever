@@ -1,4 +1,5 @@
 ﻿#include "Online.h"
+#include "FrameSync.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 // Carry the same binary messages over the browser's same-origin relay.
@@ -21,9 +22,11 @@ EM_JS(void, closeRelay, (), {
     Module['relay'].close();
     delete Module['relay'];
 });
-EM_JS(void, sendRelay, (const char *packet,int size), {
+EM_JS(int, sendRelay, (const char *packet,int size), {
     const socket = Module['relay'];
-    if (socket.readyState === 1) socket.send(HEAPU8.subarray(packet,packet+size));
+    if (socket.readyState !== 1) return 0;
+    socket.send(HEAPU8.subarray(packet,packet+size));
+    return 1;
 });
 EM_JS(int, readRelay, (char *out,int size), {
     const socket = Module['relay'];
@@ -39,7 +42,6 @@ EM_JS(int, readRelay, (char *out,int size), {
 #endif
 #include <climits>
 #include <chrono>
-#include <map>
 #include <random>
 #include <stdexcept>
 #include <string_view>
@@ -84,9 +86,32 @@ Number take(View &v) {
     }
     throw std::invalid_argument("varint");
 }
+// The normal four-frame history stays inline. Longer fields, such as the six-player
+// roster, still accept the same wire format without a new protocol limit.
+class Parts {
+    std::array<View, 4> local;
+    std::vector<View> large;
+    size_t count = 0;
+
+  public:
+    void push_back(View part) {
+        if (count < local.size())
+            local[count] = part;
+        else {
+            if (large.empty())
+                large.assign(local.begin(), local.end());
+            large.push_back(part);
+        }
+        ++count;
+    }
+    size_t size() const { return count; }
+    const View *begin() const { return large.empty() ? local.data() : large.data(); }
+    const View *end() const { return begin() + count; }
+    View operator[](size_t i) const { return begin()[i]; }
+};
 struct Message {
     Number value[7]{};
-    std::vector<View> parts[7];
+    Parts parts[7];
     explicit Message(View v) {
         while (!v.empty()) {
             Number tag = take(v), k = tag >> 3;
@@ -123,12 +148,6 @@ struct Message {
         return a;
     }
 };
-struct Row {
-    Team before;
-    Inputs actual{}, used{};
-    int mine = 0;
-    bool confirmed = false;
-};
 } // namespace
 struct Online::Impl {
     Online &ui;
@@ -141,7 +160,10 @@ struct Online::Impl {
     SOCKET sock = INVALID_SOCKET;
     bool started = false;
 #endif
-    std::map<int, Row> history;
+    sync::History history;
+    sync::Prediction prediction;
+    sync::InputSender inputs;
+    Bytes packet, inputBody;
     Impl(Online &ui, Combat &sim, int room, int hero) : ui(ui), sim(sim), room(room), hero(hero) {
 #ifdef __EMSCRIPTEN__
         openRelay();
@@ -189,8 +211,9 @@ struct Online::Impl {
         ui.phase = Failed;
         ui.error = reason;
     }
-    void sendPacket(int type, const Bytes &body) {
-        Bytes b = "\x55\xaa";
+    bool sendPacket(int type, const Bytes &body) {
+        auto &b = packet;
+        b = "\x55\xaa";
         b += char(type);
         for (int i = 7; i >= 0; i--)
             b += char(uid >> (i * 8));
@@ -199,14 +222,15 @@ struct Online::Impl {
             b += char(seq >> (i * 8));
         b += body;
 #ifdef __EMSCRIPTEN__
-        sendRelay(b.data(), int(b.size()));
+        return sendRelay(b.data(), int(b.size())) != 0;
 #else
-        send(sock, b.data(), int(b.size()), 0);
+        return send(sock, b.data(), int(b.size()), 0) == int(b.size());
 #endif
     }
     void simulate(int f) {
-        Row &row = history.at(f);
-        row.before = ui.players;
+        auto &row = history.get(f);
+        history.before(f) = ui.players;
+        row.simulated = true;
         row.used = row.actual;
         if (!row.confirmed)
             for (int i = 0; i < room * 2; i++)
@@ -215,41 +239,45 @@ struct Online::Impl {
     }
     void advance(int target, InputBuffer &controls) {
         if (dirty <= ui.frame) {
-            ui.players = history.at(dirty).before;
+            ui.players = history.before(dirty);
             for (int i = dirty; i <= ui.frame; i++)
                 simulate(i);
             dirty = INT_MAX;
             ui.rollbacks++;
         }
-        while (ui.frame < std::min(target, received + 8)) {
+        while (ui.frame < std::min(target, received + sync::predictionLimit)) {
             int f = ++ui.frame;
-            history[f].mine = controls.read();
+            history.get(f).mine = controls.read();
             simulate(f);
-            history.erase(f - 128);
         }
     }
-    void accept(int server, int safe, const std::vector<View> &frames) {
+    void accept(int server, int safe, const Parts &frames) {
         check(server >= first && server <= first + seconds * 60 + 60);
-        if (server - latest > 128)
+        if (server - ui.frame > sync::rollbackWindow || server - latest > sync::rollbackWindow)
             return fail("超出补帧窗口");
         latest = std::max(latest, server);
         stable = std::max(stable, std::min(server, safe));
         for (auto raw : frames) {
             Message m(raw);
             int f = m.number(1);
-            if (f < first || f > server || f < ui.frame - 127)
+            if (f < first || f > server || f <= ui.frame - sync::rollbackWindow)
                 continue;
             auto input = m.packed(2, room * 2, 511);
-            auto &row = history[f];
+            auto &row = history.get(f);
+            if (f == server)
+                prediction.observe(f, (m.value[3] & (Number(1) << ui.slot)) != 0);
             for (int i = 0; i < room * 2; i++)
                 if (input[i])
                     row.actual[i] = input[i];
             row.confirmed = true;
-            if (!row.before.empty() && row.used != row.actual)
+            if (row.simulated && row.used != row.actual)
                 dirty = std::min(dirty, f);
         }
-        while (history.count(received + 1) && history.at(received + 1).confirmed)
+        while (const auto *next = history.find(received + 1)) {
+            if (!next->confirmed)
+                break;
             received++;
+        }
     }
     void receive(int type, View bytes, Time now) {
         Message m(bytes);
@@ -308,9 +336,9 @@ struct Online::Impl {
                 InputBuffer none;
                 advance(end, none);
                 if (end < ui.frame) {
-                    if (!history.count(end + 1))
+                    if (ui.frame - end > sync::rollbackWindow)
                         return fail("无法恢复终局");
-                    ui.players = history.at(end + 1).before;
+                    ui.players = history.before(end + 1);
                 }
                 ui.frame = end;
                 ui.remaining = 0;
@@ -374,11 +402,12 @@ struct Online::Impl {
         if (now < start)
             return;
         ui.phase = Playing;
-        if (latest - received > 64)
+        if (latest - received > sync::retained)
             return fail("超出补帧窗口");
         if (now - last > 3000)
             return fail("服务器帧超时");
-        advance(first + int((now - start) * 60 / 1000) + 2, controls);
+        int clockFrame = first + int((now - start) * 60 / 1000);
+        advance(prediction.target(clockFrame, latest, received), controls);
         ui.remaining = std::max(0, seconds - (latest - first + 1) / 60);
         int result = ui.players.front().finished;
         if (result && result <= stable && result <= received && now >= vote) {
@@ -388,12 +417,15 @@ struct Online::Impl {
             sendPacket(5, nested(1, field(1, match)) + field(2, result) + nested(3, left));
             vote = now + 120;
         }
-        Bytes msg = field(1, match);
-        if (received < latest)
-            msg += field(2, received + 1);
-        for (int f = ui.frame; f >= first && f > ui.frame - 4; f--)
-            msg += nested(4, field(1, f) + field(2, history.at(f).mine));
-        sendPacket(3, msg);
+        inputs.flush(first, ui.frame, latest, received, now, [&](int from, int end, int gap) {
+            inputBody.clear();
+            inputBody += field(1, match);
+            if (gap)
+                inputBody += field(2, gap);
+            for (int f = end; f >= from; --f)
+                inputBody += nested(4, field(1, f) + field(2, history.get(f).mine));
+            return sendPacket(3, inputBody);
+        });
     }
 };
 Online::Online(Combat &sim, int room, int hero) { net = std::make_unique<Impl>(*this, sim, room, hero); }
@@ -403,10 +435,10 @@ const Team &Online::remote(int &sample) const {
     sample = frame;
     if (phase == Playing) {
         int f = std::min(frame, net->received) - 3;
-        auto it = net->history.find(f + 1);
-        if (it != net->history.end() && !it->second.before.empty()) {
+        auto row = net->history.find(f + 1);
+        if (row && row->simulated) {
             sample = f;
-            return it->second.before;
+            return net->history.before(f + 1);
         }
     }
     return players;

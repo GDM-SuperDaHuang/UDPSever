@@ -486,7 +486,8 @@ func (x *FrameInput) GetInput() uint32 {
 type SyncFrame struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Frame         uint32                 `protobuf:"varint,1,opt,name=frame,proto3" json:"frame,omitempty"`
-	Inputs        []uint32               `protobuf:"varint,2,rep,packed,name=inputs,proto3" json:"inputs,omitempty"` // 按房间人数排列，下标对应 ReadyResq 中的玩家位置
+	Inputs        []uint32               `protobuf:"varint,2,rep,packed,name=inputs,proto3" json:"inputs,omitempty"`              // 按房间人数排列，下标对应 ReadyResq 中的玩家位置
+	LateMask      uint32                 `protobuf:"varint,3,opt,name=late_mask,json=lateMask,proto3" json:"late_mask,omitempty"` // 提交时缺失的席位，位 i 对应席位 i。迟到补齐不改变此值。
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -533,6 +534,13 @@ func (x *SyncFrame) GetInputs() []uint32 {
 		return x.Inputs
 	}
 	return nil
+}
+
+func (x *SyncFrame) GetLateMask() uint32 {
+	if x != nil {
+		return x.LateMask
+	}
+	return 0
 }
 
 // 服务器 → 全部多名客户端
@@ -834,10 +842,11 @@ const file_input_proto_rawDesc = "" +
 	"\n" +
 	"FrameInput\x12\x14\n" +
 	"\x05Frame\x18\x01 \x01(\rR\x05Frame\x12\x14\n" +
-	"\x05input\x18\x02 \x01(\rR\x05input\"9\n" +
+	"\x05input\x18\x02 \x01(\rR\x05input\"V\n" +
 	"\tSyncFrame\x12\x14\n" +
 	"\x05frame\x18\x01 \x01(\rR\x05frame\x12\x16\n" +
-	"\x06inputs\x18\x02 \x03(\rR\x06inputs\"\x9b\x01\n" +
+	"\x06inputs\x18\x02 \x03(\rR\x06inputs\x12\x1b\n" +
+	"\tlate_mask\x18\x03 \x01(\rR\blateMask\"\x9b\x01\n" +
 	"\x0fFrameSyncPacket\x12!\n" +
 	"\fserver_frame\x18\x01 \x01(\rR\vserverFrame\x12(\n" +
 	"\x06frames\x18\x02 \x03(\v2\x10.input.SyncFrameR\x06frames\x12\x18\n" +

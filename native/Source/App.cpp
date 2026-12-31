@@ -35,6 +35,8 @@ enum Action { Practice = 10, Match, Pause, Back, Spar, Again, Room1 = 20, Use = 
 class Arena final : public Scene {
     enum Page { Select, Wait, Play, Result, Error };
     Page page = Select;
+    int drawnPage = -1, drawnHero = 0, drawnRoom = 0, drawnSkill = 0;
+    bool drawnPaused = false;
     Rules rules;
     Combat sim{rules};
     Team practice;
@@ -114,6 +116,14 @@ class Arena final : public Scene {
         rect(top, x + 7, y + h - 3, w - 14, 3, 0xffffff, .23f);
         text(title, x + w / 2, y + h / 2, size, fg);
     }
+    void selectCats() {
+        for (int i = 1; i <= 5; ++i) {
+            const bool on = i == selected;
+            auto actor = sim.actor(0, 0, i, 1);
+            cats[i - 1].draw(models, rules, actor, clockTick, i - 1, 188 + (i - 1) * 226,
+                             on ? 388 : 374, on ? 3.65f : 3.35f, 3);
+        }
+    }
     void selectScreen() {
         rect(base, 0, 0, 1280, 720, ink, .19f);
         text(gameTitle, 640, 644, 56, ink);
@@ -133,8 +143,6 @@ class Arena final : public Scene {
             base->drawSolidCircle({x + 106, y + 172}, 72, 0, 48, tint(col, .65f));
             box(top, x + 15, y + 217, 34, 31, ink);
             text(to_string(i), x + 32, y + 233, 18, cream);
-            auto actor = sim.actor(0, 0, i, 1);
-            cats[i - 1].draw(models, rules, actor, clockTick, i - 1, x + 106, y + 108, on ? 3.65f : 3.35f, 3);
             text(h.name, x + 106, y + 62, 27, on ? ink : cream);
             text(h.role + "   /   " + to_string(int(h.hp)) + " HP", x + 106, y + 26, 17, on ? navy : ice);
         }
@@ -156,6 +164,7 @@ class Arena final : public Scene {
                sun, ink, 23);
     }
     void start(bool multiplayer) {
+        drawnPage = -1;
         clearInput();
         online.reset();
         practice.clear();
@@ -289,8 +298,11 @@ class Arena final : public Scene {
             if (travel >= (p.x - c.x) * p.face)
                 continue;
             double y = (c.y + 20 * t) * (1 - t) + c.landing * t;
-            ghosts[i][n - 1].draw(models, rules, p, c.start + past, i, px(c.x + p.face * travel),
-                                  ground - pan + float(y) * unit, unit * scale, 2, 118 - n * 28);
+            auto &ghost = ghosts[i][n - 1];
+            if (!ghost.initialized())
+                ghost.init(this, 2);
+            ghost.draw(models, rules, p, c.start + past, i, px(c.x + p.face * travel),
+                       ground - pan + float(y) * unit, unit * scale, 2, 118 - n * 28);
         }
     }
     void fighter(const Player &p, int i, int f, bool mine, bool ally) {
@@ -445,6 +457,18 @@ class Arena final : public Scene {
                sun, ink);
     }
     void drawPage() {
+        // Retain geometry, labels and hit targets on pages with no UI changes.
+        if (page == drawnPage && paused == drawnPaused) {
+            if (page == Result || page == Error || (page == Play && paused))
+                return;
+            if (page == Select && selected == drawnHero && room == drawnRoom && skill == drawnSkill)
+                return selectCats();
+        }
+        drawnPage = page;
+        drawnPaused = paused;
+        drawnHero = selected;
+        drawnRoom = room;
+        drawnSkill = skill;
         base->clear();
         top->clear();
         if (page != Play || paused)
@@ -458,9 +482,10 @@ class Arena final : public Scene {
             s.hide();
         ledges->setVisible(false);
         background->setPosition(640, 360);
-        if (page == Select)
+        if (page == Select) {
             selectScreen();
-        else if (page == Wait)
+            selectCats();
+        } else if (page == Wait)
             waiting();
         else if (page == Play && !paused)
             play();
@@ -519,9 +544,6 @@ class Arena final : public Scene {
         top = DrawNode::create();
         addChild(base, 1);
         addChild(top, 6);
-        for (auto &trail : ghosts)
-            for (int n = 2; n >= 0; --n)
-                trail[n].init(this, 2);
         for (auto &cat : cats)
             cat.init(this, 3);
         auto kb = EventListenerKeyboard::create();

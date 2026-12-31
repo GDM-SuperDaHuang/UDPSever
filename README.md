@@ -18,6 +18,7 @@ udpGo/
 │   ├── tools/rules/               # Go 配置编译工具
 │   ├── config/skills.json         # C++ 版英雄属性、技能和动画
 │   └── config/arena.json          # C++ 版平台位置和本地练习命数
+├── internal/inputwire/            # UDP 服和 WebSocket 桥共用的常规输入包解析
 ├── pkg/protocol/                  # 【最底层】线协议编解码（只依赖标准库）
 │   ├── message.go                 #   MessageHeader / Message、Encode / Decode
 │   └── message_test.go
@@ -276,13 +277,15 @@ gnet 的 UDP 服务端每个数据报都会创建一个临时 `Conn`，`OnTraffi
 固定提交时刻： StartTime + (index+1)*dt
 ```
 
-- 客户端在窗口内上报 `InputReq{MatchID, Inputs}`，`Inputs` 为当前帧 + 3 帧历史冗余（共 4 帧）；服务器校验 `MatchID` 与 `Uid` 是否属于该对局，并刷新玩家源地址（NAT 端口漂移）；
+- 客户端通常上报当前帧加 3 帧历史输入。卡顿后会补上未发送的新帧，每包最多 16 帧。重复渲染同一逻辑帧时，客户端只在缺帧请求变化或到达重试时间时再次发送。
+- UDP 服和 WebSocket 桥使用 `internal/inputwire` 解析常规输入包。字段乱序、扩展字段等情况交给生成的 protobuf 解码器。修改输入字段时应同步运行 `go test ./internal/inputwire`。
 - **未提交帧（`frame > 最新已提交帧`）**：按 `(frame, slot)` 收集进 `pending`，同一位置仅接受序号更新的输入；超前超过 `MaxPendingAhead`（默认 8 帧）或小于 `StartFrame` 的帧丢弃；
-- **固定提交时刻**：把 `pending` 中该帧的 6 人输入合并成权威帧（没收到输入的位置填 0），写入 **64 帧环形缓冲**（`RingSize=64`），清理更早的 `pending`；
+- 固定提交时合并各席位输入，没收到的位置暂填 0，存入 64 帧环形缓冲。`SyncFrame.late_mask` 的第 i 位记录提交时席位 i 是否缺失，迟到补齐不会修改该标记。
+- 客户端默认提前 2 帧。自己的输入在相隔不超过 6 帧的两次提交中迟到时，目标提前量增加 2 帧。连续 180 次按时后下调 1 帧，最低为 2 帧。预测最多超前连续确认帧 8 帧。旧客户端忽略新字段，新客户端连接旧服务器时维持默认提前量。
 - 调度延迟时每补满 `HistoryFrames` 帧立即广播，剩余帧再广播一次。只提交截止时间不晚于战斗结束时刻的帧。
 - 客户端发现缺帧时，在 `InputReq.recover_from` 中填写首个缺失帧号，0 表示不请求。战斗期间服务器从最近 64 帧中向请求者单播从该帧开始的最多 4 帧，每人每帧间隔最多回复一次。超出保留窗口或战斗结束后无法补发。
-- **广播 `FrameSyncPacket`**：`server_frame` = 最新连续提交帧号；`frames` = 最近 4 帧权威输入（**按帧号升序**：`[server_frame-3, server_frame-2, server_frame-1, server_frame]`，开局不足 4 帧时只带已有帧）；每个 `SyncFrame.inputs` 固定 6 个位置，下标即 Slot 0~5；
-- **已提交帧的迟到/冗余输入（`frame <= 最新已提交帧`）**：即 `udp.txt` 中"收集到的帧号小于最新帧号，直接广播转发"。若该帧仍在 64 帧窗口内且该玩家此位置尚未收到输入，则补全到环形缓冲，并立即把该帧作为单帧 `FrameSyncPacket{server_frame: 最新帧, frames: [该帧]}` 广播给全部 6 人；已存在的输入不重复广播（幂等、防风暴）；超过 64 帧窗口的旧帧丢弃；
+- 常规 `FrameSyncPacket` 携带最新提交帧号和最近 4 帧权威输入，按帧号升序排列。开局不足 4 帧时只带已有帧。每个 `SyncFrame.inputs` 按房间席位排列。
+- 对 64 帧内缺失的输入，迟到零值仅更新确认状态。非零修正按同一请求合并，每包覆盖最多 4 个连续帧并立即广播，`server_frame` 仍为最新提交帧号。重复输入和已过期输入不再广播。
 - 广播统一由 Match goroutine 完成，状态（`pending`、环形缓冲、玩家地址）只由该 goroutine 读写，无锁、无数据竞争；
 - 战斗到达 `MatchDuration` 后对局结束，从索引中移除（`uid -> match`、`matchID -> match`），玩家可重新匹配。
 
@@ -298,7 +301,7 @@ gnet 的 UDP 服务端每个数据报都会创建一个临时 `Conn`，`OnTraffi
   |                                     |
   |        ... 等待 StartTime ...        |
   |                                     |
-  | -- InputReq(frame k, k-1, k-2, k-3)>| 未来帧进 pending；已提交帧缺失则补全并直接广播
+  | -- InputReq(frame k, k-1, k-2, k-3)>| 未来帧进 pending；已提交帧补齐后合并广播非零修正
   | <-- FrameSyncPacket(server_frame,   | 每 1/60s 在固定提交时刻广播最近 4 帧
   |      frames[<=4]) ------------------ |
 ```

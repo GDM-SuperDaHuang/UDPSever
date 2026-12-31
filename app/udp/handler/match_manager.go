@@ -10,6 +10,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"udpGo/common/constValue"
+	"udpGo/internal/inputwire"
 	"udpGo/protobuf/pbGo"
 	"udpGo/transport"
 )
@@ -295,27 +296,41 @@ func (m *MatchManager) MarkReady(matchID uint32, uid uint64, seq uint32, addr *n
 	sendPush(m.logger, sender, addr, constValue.MsgTypeReady, readyResult(matchID, len(result.addresses), nil))
 }
 
+const maxInputsPerReq = inputwire.MaxFrames
+
 // RouteInput 把 InputReq 投递给对应 Match（校验 MatchID 与玩家归属）。
 func (m *MatchManager) RouteInput(matchID uint32, uid uint64, seq uint32, addr *net.UDPAddr, inputs []*pbGo.FrameInput, recoverFrom uint32) {
+	var in inputwire.Request
+	in.MatchID, in.RecoverFrom = matchID, recoverFrom
+	for _, f := range inputs {
+		if f == nil {
+			continue
+		}
+		in.Frames[in.Count] = inputwire.Frame{Number: f.Frame, Input: f.Input}
+		in.Count++
+		if in.Count == maxInputsPerReq {
+			break
+		}
+	}
+	m.routeFrames(uid, seq, addr, &in)
+}
+
+func (m *MatchManager) routeFrames(uid uint64, seq uint32, addr *net.UDPAddr, in *inputwire.Request) {
+	if uid == 0 || in.MatchID == 0 {
+		return
+	}
 	m.mu.Lock()
-	match := m.matches[matchID]
+	match := m.matches[in.MatchID]
 	m.mu.Unlock()
 	if match == nil || !match.hasPlayer(uid) {
 		return
 	}
-	// 拷贝一份输入，和请求 / protobuf 对象生命周期解耦；同时限制单条请求的帧数，避免异常包放大内存
-	const maxInputsPerReq = 16
-	copied := make([]frameInput, 0, min(len(inputs), maxInputsPerReq))
-	for _, in := range inputs {
-		if in == nil {
-			continue
-		}
-		if len(copied) >= maxInputsPerReq {
-			break
-		}
-		copied = append(copied, frameInput{frame: in.Frame, input: in.Input})
+	// 只保留实际输入和独立地址，避免把 gnet 的读缓冲传给房间协程。
+	copied := make([]frameInput, in.Count)
+	for i, f := range in.Frames[:in.Count] {
+		copied[i] = frameInput{frame: f.Number, input: f.Input}
 	}
-	match.postInput(inputMsg{uid: uid, seq: seq, recoverFrom: recoverFrom, addr: cloneAddr(addr), inputs: copied})
+	match.postInput(inputMsg{uid: uid, seq: seq, recoverFrom: in.RecoverFrom, addr: cloneAddr(addr), inputs: copied})
 }
 
 // removeMatch Match 结束时清理索引（由 Match 协程调用，可重复调用）。

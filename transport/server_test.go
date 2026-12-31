@@ -24,6 +24,26 @@ func (h *echoHandler) Handle(_ context.Context, req *Request, sender Sender) {
 	_ = sender.Send(req.From, req.Header.MsgType+10, 0, req.Header.Sequence, req.Body)
 }
 
+func TestBroadcastReusesOnlySameSender(t *testing.T) {
+	addr := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1234}
+	first, other := &udpSender{magic: 17, closed: true}, &udpSender{magic: 42, closed: true}
+	b := NewBroadcast(4, []byte("sync"))
+	var previous []byte
+	for i, s := range []*udpSender{first, first, other} {
+		if err := b.SendTo(s, addr); !errors.Is(err, errSenderClosed) {
+			t.Fatal(err)
+		}
+		if i == 1 && &previous[0] != &b.packet[0] {
+			t.Fatal("same sender should reuse the datagram")
+		}
+		msg, err := protocol.Decode(b.packet, 0)
+		if err != nil || msg.Header != (protocol.MessageHeader{Magic: s.magic, MsgType: 4}) || string(msg.Body) != "sync" {
+			t.Fatalf("incorrect datagram: %v %v", msg, err)
+		}
+		previous = b.packet
+	}
+}
+
 func freeUDPPort(t *testing.T) string {
 	t.Helper()
 	pc, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})

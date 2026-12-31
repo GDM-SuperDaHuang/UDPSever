@@ -287,9 +287,9 @@ func TestMatchReadyAndFrameSync(t *testing.T) {
 				fullMatch++
 			}
 		}
-		// 正常提交包：最后一帧 == server_frame；迟到补全包：单帧且帧号 <= server_frame
+		// 正常提交包以 server_frame 结束；迟到修正包也可以含多帧。
 		last := pkt.Frames[len(pkt.Frames)-1].Frame
-		if last != pkt.ServerFrame && !(len(pkt.Frames) == 1 && last < pkt.ServerFrame) {
+		if last > pkt.ServerFrame {
 			t.Fatalf("bad FrameSyncPacket: server_frame=%d last=%d frames=%d", pkt.ServerFrame, last, len(pkt.Frames))
 		}
 	}
@@ -489,7 +489,7 @@ func TestHandleInputOldFrameFillAndPending(t *testing.T) {
 	for f := uint32(11); f <= 74; f++ {
 		m.commitFrame(f, ring, pending)
 	}
-	rec := ring[10%uint32(len(ring))]
+	rec := &ring[10%uint32(len(ring))]
 	if !rec.valid || rec.frame != 74 {
 		t.Fatalf("ring slot 10 not overwritten by frame 74: %+v", rec)
 	}
@@ -691,6 +691,79 @@ func TestReadyMatchIsolationAndPortChange(t *testing.T) {
 	pkts = s.snapshot()
 	if proto.Unmarshal(pkts[len(pkts)-1].body, &reply) != nil || reply.ServerTime < before || reply.StartTime != m.startTime {
 		t.Fatal("stale match clock")
+	}
+}
+
+func TestInputDispatchOwnsQueuedData(t *testing.T) {
+	m := benchRoom()
+	h := New(Config{Logger: discardLogger()})
+	defer shutdownHandler(t, h)
+	h.manager.mu.Lock()
+	h.manager.matches[m.id] = m
+	h.manager.mu.Unlock()
+	for _, extra := range [][]byte{nil, {0x38, 0x01}} { // unknown field uses generated decoder
+		body := append([]byte{8, 1, 16, 7, 34, 4, 8, 12, 16, 16}, extra...)
+		from := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 3333}
+		h.Handle(t.Context(), &transport.Request{
+			Header: protocol.MessageHeader{Uid: 1, MsgType: constValue.MsgTypeInput, Sequence: 42},
+			From:   from, Body: body,
+		}, m.sender)
+		clear(body)
+		clear(from.IP)
+		from.Port = 0
+		select {
+		case msg := <-m.inputCh:
+			if msg.seq != 42 || msg.recoverFrom != 7 || msg.addr.Port != 3333 || !msg.addr.IP.IsLoopback() ||
+				len(msg.inputs) != 1 || msg.inputs[0] != (frameInput{frame: 12, input: 16}) {
+				t.Fatalf("queued input changed after callback: %+v", msg)
+			}
+		default:
+			t.Fatal("input missing from queue")
+		}
+	}
+}
+
+func TestBatchedLateInputsAndTiming(t *testing.T) {
+	m := benchRoom()
+	sender := &fakeSender{}
+	m.sender = sender
+	ring := make([]frameRecord, 8)
+	pending := make(map[uint32]*pendingFrame)
+	for f := uint32(1); f <= 4; f++ {
+		m.commitFrame(f, ring, pending)
+	}
+	for i, p := range m.players {
+		value := uint32(0)
+		if i == 5 {
+			value = 8
+		}
+		msg := inputMsg{uid: p.Uid, inputs: []frameInput{{4, value}, {1, value}, {2, 0}, {3, value}, {1, 16}}}
+		m.handleInput(msg, 4, ring, pending)
+		m.handleInput(msg, 4, ring, pending)
+	}
+	packets := sender.snapshot()
+	if len(packets) != 6 {
+		t.Fatalf("want one correction per player, got %d", len(packets))
+	}
+	var pkt pbGo.FrameSyncPacket
+	if err := proto.Unmarshal(packets[0].body, &pkt); err != nil || len(pkt.Frames) != 4 || pkt.ServerFrame != 4 {
+		t.Fatalf("unexpected batched correction: %v %v", err, &pkt)
+	}
+	for i, f := range pkt.Frames {
+		if f.Frame != uint32(i+1) || f.LateMask != 63 || f.Inputs[5] != []uint32{8, 0, 8, 8}[i] {
+			t.Fatalf("frame %d: %v", i, f)
+		}
+	}
+	m.commitFrame(5, ring, pending)
+	if m.stableFrame != 4 {
+		t.Fatalf("late zero did not confirm: stable=%d", m.stableFrame)
+	}
+	for f := uint32(6); f <= 9; f++ {
+		m.handleInput(inputMsg{uid: 1, inputs: []frameInput{{f, 0}}}, f-1, ring, pending)
+		m.commitFrame(f, ring, pending)
+	}
+	if got := ring[1].toPB().LateMask; got != 62 {
+		t.Fatalf("late mask after reuse: %b", got)
 	}
 }
 

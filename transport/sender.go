@@ -24,14 +24,35 @@ type udpSender struct {
 	closed bool
 }
 
-func (s *udpSender) Send(addr *net.UDPAddr, msgType uint8, uid uint64, sequence uint32, body []byte) error {
-	if addr == nil {
-		return errors.New("transport: nil remote addr")
+// Broadcast 仅用于一次同步推送（UID、序号均为零）。同一发送器的收件人共享完整数据报。
+// 调用方在发送结束前不得修改 body，不可跨 goroutine 共享 Broadcast。
+type Broadcast struct {
+	kind   uint8
+	body   []byte
+	sender *udpSender
+	packet []byte
+}
+
+func NewBroadcast(kind uint8, body []byte) Broadcast {
+	return Broadcast{kind: kind, body: body}
+}
+
+func (b *Broadcast) SendTo(sender Sender, addr *net.UDPAddr) error {
+	s, ok := sender.(*udpSender)
+	if !ok {
+		return sender.Send(addr, b.kind, 0, 0, b.body)
 	}
-	sa, err := udpAddrToSockaddr(addr, s.ipv6)
-	if err != nil {
-		return err
+	if b.sender != s {
+		packet, err := s.encode(b.kind, 0, 0, b.body)
+		if err != nil {
+			return err
+		}
+		b.sender, b.packet = s, packet
 	}
+	return s.sendPacket(addr, b.packet)
+}
+
+func (s *udpSender) encode(msgType uint8, uid uint64, sequence uint32, body []byte) ([]byte, error) {
 	pkt, err := protocol.Encode(&protocol.Message{
 		Header: protocol.MessageHeader{
 			Magic:    s.magic,
@@ -42,7 +63,26 @@ func (s *udpSender) Send(addr *net.UDPAddr, msgType uint8, uid uint64, sequence 
 		Body: body,
 	})
 	if err != nil {
-		return fmt.Errorf("transport: encode message: %w", err)
+		return nil, fmt.Errorf("transport: encode message: %w", err)
+	}
+	return pkt, nil
+}
+
+func (s *udpSender) Send(addr *net.UDPAddr, msgType uint8, uid uint64, sequence uint32, body []byte) error {
+	pkt, err := s.encode(msgType, uid, sequence, body)
+	if err != nil {
+		return err
+	}
+	return s.sendPacket(addr, pkt)
+}
+
+func (s *udpSender) sendPacket(addr *net.UDPAddr, pkt []byte) error {
+	if addr == nil {
+		return errors.New("transport: nil remote addr")
+	}
+	sa, err := udpAddrToSockaddr(addr, s.ipv6)
+	if err != nil {
+		return err
 	}
 
 	// 读锁保护 fd：Close 会等所有在途发送结束后再关闭句柄，避免关闭后 fd 被复用

@@ -58,9 +58,35 @@ bool loadModels(CatModels &models) {
     return true;
 }
 
-ax::Vec2 CatRig::point(const std::string &name) const {
-    auto &b = bone(name);
-    return {b.getWorldX(), b.getWorldY()};
+// Bone addresses are stable for this skeleton only. Some accessories are hero-specific.
+void CatRig::bindJoints() {
+    auto find = [&](const char *name) { return skeleton->findBone(name); };
+    auto limb = [&](const std::string &name) {
+        return Limb{find(name.c_str()), find((name + "Lower").c_str()), find((name + "Paw").c_str())};
+    };
+    joints.root = find("root");
+    joints.body = find("body");
+    joints.hips = find("hips");
+    joints.shoulder = find("shoulder");
+    joints.head = find("head");
+    joints.jaw = find("jaw");
+    joints.scarf = find("scarf");
+    joints.bell = find("bell");
+    joints.ear = find("ear");
+    joints.farEar = find("farEar");
+    joints.ornament = find("ornament");
+    joints.streamer = find("streamer");
+    joints.sail = find("sail");
+    for (int i = 0; i < 7; ++i)
+        joints.tail[i] = find(("tail" + std::to_string(i)).c_str());
+    joints.hind = limb("hind");
+    joints.hindFar = limb("hindFar");
+    joints.front = limb("front");
+    joints.frontFar = limb("frontFar");
+}
+
+ax::Vec2 CatRig::point(spine::Bone *bone) {
+    return {bone->getWorldX(), bone->getWorldY()};
 }
 
 void CatRig::apply(const char *key, float t, float weight) {
@@ -191,7 +217,7 @@ void CatRig::sampleAction(const Player &p, const Rules &rules, int f) {
             expression = "sleep";
         } else if (a < 0) {
             apply("I", pre);
-            auto &bodyBone = bone("body");
+            auto &bodyBone = *joints.body;
             bodyBone.setX(bodyBone.getX() + 3 * std::sin(f * .8f) * pre);
         } else if (a < s.dash)
             apply("pounce", phase(a, s.dash - 1));
@@ -224,10 +250,10 @@ void CatRig::pose(const Player &p, const Rules &rules, int f) {
             p.stealth > f ? 1.f : smooth(float(p.crouchTicks * rules.heroes[p.id].crouchFps / 240));
         apply("crouch", 1, crouch);
         if (crouch > 0 && strideWeight > 0) {
-            const char *paws[] = {"hindFarPaw", "frontFarPaw", "hindPaw", "frontPaw"};
+            spine::Bone *paws[] = {joints.hindFar.paw, joints.frontFar.paw, joints.hind.paw, joints.front.paw};
             constexpr float offsets[] = {.5f, .16f, 0, .66f};
             for (int i = 0; i < 4; ++i) {
-                auto &b = bone(paws[i]);
+                auto &b = *paws[i];
                 float t = (stride + offsets[i]) * tau;
                 b.setX(b.getX() + 2 * crouch * strideWeight * std::cos(t));
                 b.setY(b.getY() + 3 * crouch * strideWeight * std::max(0.f, -std::sin(t)));
@@ -240,7 +266,7 @@ void CatRig::pose(const Player &p, const Rules &rules, int f) {
     }
     sampleAction(p, rules, f);
     if (p.state == Stun || p.state == Caught) {
-        auto &b = bone("head");
+        auto &b = *joints.head;
         b.setRotation(b.getRotation() + 10 + 3 * std::sin(f * .7f));
     }
     if (p.dragon > f && p.state != Down && p.state != Rise)
@@ -248,47 +274,50 @@ void CatRig::pose(const Player &p, const Rules &rules, int f) {
     if (p.rage > f && p.state != Down && p.state != Rise && p.state != Pull && p.state != Lure) {
         int left = p.rage - f;
         arch = smooth(std::min((rules.skill(tabby, U).duration - left - 3) / 9.f, left / 10.f));
-        auto lower = [&](const char *key, float value) {
-            auto &b = bone(key);
-            b.setY(b.getY() + value * arch);
+        auto lower = [&](spine::Bone *b, float value) {
+            b->setY(b->getY() + value * arch);
         };
-        lower("sail", 24);
-        lower("body", 3 + std::sin(tau * breath));
-        lower("hips", -4);
-        lower("shoulder", -7);
-        lower("head", striking ? 3 : -7);
-        bone("ear").setRotation(bone("ear").getRotation() + 24 * arch);
-        bone("farEar").setRotation(bone("farEar").getRotation() - 14 * arch);
+        lower(joints.sail, 24);
+        lower(joints.body, 3 + std::sin(tau * breath));
+        lower(joints.hips, -4);
+        lower(joints.shoulder, -7);
+        lower(joints.head, striking ? 3 : -7);
+        joints.ear->setRotation(joints.ear->getRotation() + 24 * arch);
+        joints.farEar->setRotation(joints.farEar->getRotation() - 14 * arch);
         expression = "angry";
     }
-    if (bone("jaw").getRotation() < -6 && std::string_view(expression) == "face")
+    if (joints.jaw->getRotation() < -6 && std::string_view(expression) == "face")
         expression = "open";
     skeleton->updateWorldTransform(spine::Physics_None);
-    groom = groom && point("hindFarPaw").y > 20;
+    groom = groom && point(joints.hindFar.paw).y > 20;
     if (groom)
         expression = "groom";
 }
 
 ax::Vec2 CatRig::pawOffset(const Player &p) const {
-    return point(p.cast.key == Kick ? "hindPaw" : farPaw ? "frontFarPaw" : "frontPaw") * model->scale;
+    return point(p.cast.key == Kick ? joints.hind.paw : farPaw ? joints.frontFar.paw : joints.front.paw) *
+           model->scale;
 }
 
 #ifndef __EMSCRIPTEN__
 bool CatRig::checkPose(const Player &p, const Rules &rules, int f, bool walking) {
     auto snapshot = [&] {
         std::vector<float> transforms;
-        for (const auto &[name, b] : bones)
+        auto &bones = skeleton->getBones();
+        for (size_t i = 0; i < bones.size(); ++i) {
+            auto *b = bones[i];
             transforms.insert(transforms.end(),
                               {b->getWorldX(), b->getWorldY(), b->getA(), b->getB(), b->getC(), b->getD()});
+        }
         return transforms;
     };
     const auto before = snapshot();
     if (walking) {
         if (!p.walking || strideWeight <= 0)
             return false;
-        const auto paw = point("frontPaw");
+        const auto paw = point(joints.front.paw);
         pose(p, rules, f + 3);
-        if (paw.distance(point("frontPaw")) <= .01f)
+        if (paw.distance(point(joints.front.paw)) <= .01f)
             return false;
     }
     // Seek through a different pose before rewinding, including all IK chains.

@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	c "udpGo/common/constValue"
+	"udpGo/internal/inputwire"
 	"udpGo/pkg/protocol"
 	pb "udpGo/protobuf/pbGo"
 )
@@ -128,14 +129,16 @@ func (s *session) request(kind int, raw []byte) []byte {
 	case c.MsgTypeReady:
 		body = &pb.ReadyReq{}
 	case c.MsgTypeInput:
-		body = &pb.InputReq{}
+		if _, ok := inputwire.Parse(raw[protocol.HeaderSize:]); !ok {
+			body = &pb.InputReq{}
+		}
 	case c.MsgTypeEnd:
 		body = &pb.EndReq{}
 	default:
 		return nil
 	}
 	// Validate the body before replacing the untrusted header.
-	if proto.Unmarshal(raw[protocol.HeaderSize:], body) != nil {
+	if body != nil && proto.Unmarshal(raw[protocol.HeaderSize:], body) != nil {
 		return nil
 	}
 	if end, ok := body.(*pb.EndReq); ok {

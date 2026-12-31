@@ -39,17 +39,15 @@ type frameRecord struct {
 	inputs []uint32
 	filled []bool // 是否收到了该位置的明确输入（区分"没收到"与"输入为 0"）
 	valid  bool
-	wire   *pbGo.SyncFrame
+	wire   pbGo.SyncFrame
 }
 
 // 只在对局协程内借用，广播和补帧在修改下一帧前同步完成 Marshal。
 // Inputs 与环形缓冲共享，迟到补全也会直接反映到下一次编码中。
 func (r *frameRecord) toPB() *pbGo.SyncFrame {
-	if r.wire == nil {
-		r.wire = &pbGo.SyncFrame{Inputs: r.inputs}
-	}
+	r.wire.Inputs = r.inputs
 	r.wire.Frame = r.frame
-	return r.wire
+	return &r.wire
 }
 
 // pendingFrame 尚未到提交时刻的帧输入收集桶。
@@ -90,8 +88,9 @@ type Match struct {
 
 	// 以下字段仅由 Match 协程访问
 	readyFailed    bool
-	lastReadyBcast time.Time     // 最近一次 ReadyResq 广播时间，用于重发限流
-	sparePending   *pendingFrame // 已提交的输入桶，留给下一帧复用
+	lastReadyBcast time.Time            // 最近一次 ReadyResq 广播时间，用于重发限流
+	sparePending   *pendingFrame        // 已提交的输入桶，留给下一帧复用
+	syncPacket     pbGo.FrameSyncPacket // 只借给同步编码，复用帧指针列表
 	stableFrame    uint32
 	results        map[int]endMsg
 }
@@ -176,12 +175,13 @@ func (m *Match) broadcast(msgType uint8, msg proto.Message) {
 		m.logger.Error("marshal broadcast failed", "msgType", msgType, "err", err)
 		return
 	}
+	broadcast := transport.NewBroadcast(msgType, body)
 	for _, p := range m.players {
 		sender := m.playerSender(p)
 		if sender == nil || p.RemoteAddr == nil {
 			continue
 		}
-		if err := sender.Send(p.RemoteAddr, msgType, 0, 0, body); err != nil {
+		if err := broadcast.SendTo(sender, p.RemoteAddr); err != nil {
 			m.logger.Debug("broadcast send failed", "uid", p.Uid, "addr", p.RemoteAddr, "msgType", msgType, "err", err)
 		}
 	}
@@ -431,12 +431,15 @@ func (m *Match) commitFrame(frame uint32, ring []frameRecord, pending map[uint32
 		rec.inputs = make([]uint32, len(m.players))
 		rec.filled = make([]bool, len(m.players))
 	}
+	rec.wire.LateMask = 0
 	for slot := range m.players {
 		rec.inputs[slot] = 0
 		rec.filled[slot] = false
 		if pf != nil && pf.filled[slot] {
 			rec.inputs[slot] = pf.inputs[slot]
 			rec.filled[slot] = true
+		} else {
+			rec.wire.LateMask |= 1 << slot
 		}
 	}
 	// runBattle 逐帧提交，已提交帧的迟到输入只写入 ring。
@@ -468,8 +471,12 @@ func (m *Match) collectRecent(latest uint32, ring []frameRecord) []*pbGo.SyncFra
 	return m.collectRange(uint32(from), latest, ring)
 }
 
+// 返回值只在下一次 collectRange 前有效，补发、结算和广播均在本协程内先完成编码。
 func (m *Match) collectRange(first, latest uint32, ring []frameRecord) []*pbGo.SyncFrame {
-	out := make([]*pbGo.SyncFrame, 0, m.cfg.HistoryFrames)
+	out := m.syncPacket.Frames[:0]
+	if cap(out) < m.cfg.HistoryFrames {
+		out = make([]*pbGo.SyncFrame, 0, m.cfg.HistoryFrames)
+	}
 	for f := int64(first); f <= int64(latest); f++ {
 		rec := &ring[uint32(f)%uint32(len(ring))]
 		if !rec.valid || rec.frame != uint32(f) {
@@ -477,22 +484,21 @@ func (m *Match) collectRange(first, latest uint32, ring []frameRecord) []*pbGo.S
 		}
 		out = append(out, rec.toPB())
 	}
+	m.syncPacket.Frames = out
 	return out
 }
 
 func (m *Match) broadcastSync(serverFrame uint32, frames []*pbGo.SyncFrame) {
-	m.broadcast(constValue.MsgTypeFrameSync, &pbGo.FrameSyncPacket{
-		MatchID:     m.id,
-		ServerFrame: serverFrame,
-		StableFrame: m.stableFrame,
-		Frames:      frames,
-	})
+	pkt := &m.syncPacket
+	pkt.MatchID, pkt.ServerFrame, pkt.StableFrame = m.id, serverFrame, m.stableFrame
+	pkt.Frames = frames
+	m.broadcast(constValue.MsgTypeFrameSync, pkt)
 }
 
 // handleInput 处理一条 InputReq（当前帧 + 历史冗余帧）。
 //   - 帧号 > 最新已提交帧：放入 pending，等固定提交时刻统一合并提交；
 //   - 帧号 <= 最新已提交帧：迟到/冗余输入，若该位置缺失则补全到 64 帧缓冲，
-//     并立即把该帧直接广播转发给全部客户端。
+//     非零修正按连续历史窗口合并后立即广播。
 func (m *Match) handleInput(msg inputMsg, latestFrame uint32, ring []frameRecord, pending map[uint32]*pendingFrame) {
 	slot, ok := m.slotByUID[msg.uid]
 	if !ok {
@@ -514,7 +520,8 @@ func (m *Match) handleInput(msg inputMsg, latestFrame uint32, ring []frameRecord
 		}
 	}
 
-	var updatedOld []uint32
+	var changed [maxInputsPerReq]uint32
+	updatedOld := changed[:0]
 	for i := range msg.inputs {
 		fi := &msg.inputs[i]
 		f := fi.frame
@@ -534,7 +541,10 @@ func (m *Match) handleInput(msg inputMsg, latestFrame uint32, ring []frameRecord
 			}
 			rec.inputs[slot] = fi.input
 			rec.filled[slot] = true
-			updatedOld = append(updatedOld, f)
+			// 迟到的零值也要确认，以便推进 stableFrame，但并未改变广播过的输入。
+			if fi.input != 0 {
+				updatedOld = append(updatedOld, f)
+			}
 			continue
 		}
 		// 未提交帧：限制超前范围，避免被异常帧号撑爆 pending
@@ -561,9 +571,14 @@ func (m *Match) handleInput(msg inputMsg, latestFrame uint32, ring []frameRecord
 		pf.filled[slot] = true
 	}
 
-	// 已提交帧补全后直接广播转发（server_frame 仍为当前最新已提交帧）
-	for _, f := range updatedOld {
-		rec := &ring[f%uint32(len(ring))]
-		m.broadcastSync(latestFrame, []*pbGo.SyncFrame{rec.toPB()})
+	// 一个请求中的修正可以乱序且不连续。窗口内带上中间帧，保持旧客户端所需的连续性。
+	slices.Sort(updatedOld)
+	for len(updatedOld) > 0 {
+		n := 1
+		for n < len(updatedOld) && updatedOld[n]-updatedOld[0] < uint32(m.cfg.HistoryFrames) {
+			n++
+		}
+		m.broadcastSync(latestFrame, m.collectRange(updatedOld[0], updatedOld[n-1], ring))
+		updatedOld = updatedOld[n:]
 	}
 }

@@ -6,6 +6,7 @@ ENV CGO_ENABLED=0 GOOS=linux
 COPY go.mod go.sum ./
 RUN go mod download
 COPY common ./common
+COPY internal/inputwire ./internal/inputwire
 COPY pkg ./pkg
 COPY protobuf ./protobuf
 

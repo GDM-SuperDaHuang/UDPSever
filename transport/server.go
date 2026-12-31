@@ -237,35 +237,30 @@ func (s *Server) OnTraffic(c gnet.Conn) gnet.Action {
 		return gnet.None
 	}
 
-	buf := make([]byte, n)
-	if _, err := c.Read(buf); err != nil {
+	// UDP 数据报在同步回调内借用，跨协程投递由业务层复制需要保留的字段。
+	buf, err := c.Next(n)
+	if err != nil {
 		s.logger.Debug("drop datagram: read failed", "err", err)
 		return gnet.None
 	}
-	msg, err := protocol.Decode(buf, s.cfg.MaxBodySize)
+	header, err := protocol.DecodeHeader(buf)
 	if err != nil {
 		s.logger.Debug("drop datagram: decode failed", "err", err)
 		return gnet.None
 	}
-	if msg.Header.Magic != s.cfg.Magic {
-		s.logger.Debug("drop datagram: bad magic", "magic", msg.Header.Magic)
+	if header.Magic != s.cfg.Magic {
+		s.logger.Debug("drop datagram: bad magic", "magic", header.Magic)
 		return gnet.None
 	}
 	remote, ok := c.RemoteAddr().(*net.UDPAddr)
 	if !ok {
 		return gnet.None
 	}
-	// gnet 的 UDP conn 在 OnTraffic 返回后会被回收，这里拷贝地址
-	from := *remote
-	if remote.IP != nil {
-		from.IP = append(net.IP(nil), remote.IP...)
-	}
-
 	sender := s.sender.Load()
 	if sender == nil {
 		return gnet.None
 	}
-	s.dispatch(s.loadContext(), &Request{Header: msg.Header, Body: msg.Body, From: &from}, sender)
+	s.dispatch(s.loadContext(), &Request{Header: header, Body: buf[protocol.HeaderSize:n:n], From: remote}, sender)
 	return gnet.None
 }
 

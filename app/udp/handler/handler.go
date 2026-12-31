@@ -16,6 +16,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"udpGo/internal/inputwire"
 	"udpGo/protobuf/pbGo"
 	"udpGo/protobuf/protoHandlerInit"
 	"udpGo/transport"
@@ -100,6 +101,10 @@ func (h *Handler) Handle(ctx context.Context, req *transport.Request, sender tra
 	// 每名玩家每秒上报 60 次，输入协议走静态调用，其余协议仍按注册表分发。
 	var msg proto.Message
 	if method.directInput {
+		if in, ok := inputwire.Parse(req.Body); ok {
+			h.manager.routeFrames(req.Header.Uid, req.Header.Sequence, req.From, &in)
+			return
+		}
 		msg = &pbGo.InputReq{}
 	} else {
 		msg = reflect.New(method.reqType).Interface().(proto.Message)

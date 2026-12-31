@@ -57,6 +57,7 @@ message FrameInput {
 message SyncFrame {
     uint32 frame = 1;
     repeated uint32 inputs = 2; // 按房间人数排列，下标对应 ReadyResq 中的玩家位置
+    uint32 late_mask = 3; // 提交时缺失的席位，位 i 对应席位 i。迟到补齐不改变此值。
 }
 
 // 服务器 → 全部多名客户端
