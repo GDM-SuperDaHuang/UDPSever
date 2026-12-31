@@ -13,6 +13,7 @@
 !native/release/web/CloudMeadow.wasm
 !native/release/web/CloudMeadow.data
 !native/release/web/*-LICENSE.txt
+**/Dockerfile
 **/*_test.go
 **/*.exe
 **/*.log

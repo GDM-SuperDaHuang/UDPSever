@@ -1,8 +1,7 @@
 services:
   udpgo-udp:
-    image: udpgo-udp:latest
+    image: harbor.youdianqu.top/person/udp1.0:latest
     container_name: udpgo-udp
-    build: { context: ., target: udp }
     command: -room-config /config/room_durations.json
     restart: unless-stopped
     ports: ["9000:9000/udp"]
@@ -10,9 +9,8 @@ services:
       - ./config:/config
 
   udpgo-bridge:
-    image: udpgo-bridge:latest
+    image: harbor.youdianqu.top/person/udpbridge1.0:latest
     container_name: udpgo-bridge
-    build: { context: ., target: bridge }
     command: -docker
     restart: unless-stopped
     depends_on: [udpgo-udp]

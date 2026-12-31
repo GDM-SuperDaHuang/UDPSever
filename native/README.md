@@ -2,6 +2,14 @@
 
 Windows x64 和 WebAssembly 客户端共用 Axmol 2.11.9 LTS 和 60 Hz 战斗逻辑。Windows 版直接运行 CloudMeadow.exe，保留同目录下的 DLL、Content 和 axslc。练习模式可离线运行。没有安装 Visual Studio 的电脑可能需要 Microsoft Visual C++ x64 运行库。
 
+## 背景音乐
+
+- [music/lobby/bgm.mp3](assets/music/lobby/bgm.mp3) 在首页、选角、技能预览、匹配等待和结算时循环播放。切换英雄、演示技能或取消匹配不会让音乐从头播放。
+- [music/battle/into.mp3](assets/music/battle/into.mp3) 在练习或联机对局正式开始时循环播放。暂停练习时音乐暂停，继续时从原位置播放。
+- 首页的「声音」开关同时控制音乐和技能音效。浏览器可能需要首次点击、触摸或按键后才能播放声音。
+
+替换音乐时保留上述文件名和目录，再重新构建。Windows 版会复制到 `Content/music/`，网页和手机浏览器共用的版本会打包进 `CloudMeadow.data`。
+
 ## 调整数值
 
 Windows 和 WebAssembly 共用 `native/config/` 下的配置。
@@ -53,7 +61,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File native/web.ps1 start -LanAdd
 
 ## 操作
 
-- 首页点击「开始游戏」或按 Enter、空格进入选角。点击「操作指南」或按 F1 查看按键，V 开关音效。
+### 手机浏览器
+
+手机和主机连到同一局域网，在主机双击 `native/start-lan.cmd`，用手机浏览器打开脚本显示的局域网地址。需要浏览器支持 WebGL 2 和多点触控。横屏时游戏画面更大，竖屏时按键移到画面下方。进入练习或联机对局后，触屏设备会自动显示操作区。
+
+- 左半屏按住任意位置唤出摇杆，左右拖动移动，上推跳跃，下拉蹲下，松手收起。可以一边移动一边用另一只手点按技能。
+- 右侧点猫爪普攻，点双箭头突进，另外三个技能随英雄变化。冷却时显示剩余秒数和进度环。长按跳跃键能跳得更高。在平台上下拉摇杆并点跳跃键可穿过平台。
+- 练习时可以开关陪练攻击、暂停或换英雄。联机时点「离开」返回选角。暂停、切换到后台或旋转屏幕后，重新按住左半屏即可移动。
+
+### 键盘和鼠标
+
+- 首页点击「开始游戏」或按 Enter、空格进入选角。点击「操作指南」或按 F1 查看按键，V 开关音乐和音效。
 - 点击头像、左右箭头或按 1 到 5、左右方向键切换英雄。点击技能或按 J、K、L、U、I 预览动作、效果和冷却时间。可反复演示，预览不消耗对局资源。
 - 点击人数或按 R 切换房间。点击「单人练习」或按 Enter 对战狸花猫，房间人数决定练习命数。点击「联机对战」或按 M 开始匹配。选角时按 Esc 返回首页，本次运行会保留英雄和房间选择。
 - A、D 移动，W 跳跃，S 下蹲，S + W 穿过平台。J 普攻，K、U、I 专属技能，L 突进。
@@ -82,4 +100,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File native/build.ps1 -Test -Prev
 
 - Source/Combat.cpp 实现五名英雄的战斗、命数、平台、控制和陪练。Source/Online.cpp 实现现有 input.proto 使用的消息字段、输入冗余、补帧、预测、回滚和结算。协议字段发生变化时需要同步更新。
 - Source/CatRig.cpp 为每个席位和冲刺残影创建独立的 Spine 骨架，按本地或远端战斗帧从初始姿势叠加动作并求解四肢 IK。Source/CatSkin.cpp 根据骨骼变换组合独立皮肤部件，实时绘制四肢、尾巴、围巾和气泡。角色位移、伤害和命中判定由 Combat 决定。
-- 当前支持 Windows x64 和桌面浏览器，未生成移动端或抖音小游戏项目。正式分发前请核对第三方组件和美术资源许可。
+- 当前支持 Windows x64、桌面浏览器和手机浏览器。手机与桌面共用 WebAssembly 发布包，未生成原生手机应用或抖音小游戏项目。正式分发前请核对第三方组件和美术资源许可。

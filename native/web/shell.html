@@ -206,6 +206,11 @@ function createTouchPad(){
   for(const type of ['blur','pagehide','resize']) window.addEventListener(type,reset);
   document.addEventListener('visibilitychange',reset);
   pad.addEventListener('contextmenu',e=>e.preventDefault());
+  // A second finger does not generate a click while the joystick is held.
+  toolbar.addEventListener('pointerup',e=>{
+    if(!e.isPrimary && e.target.matches('button') && document.elementFromPoint(e.clientX,e.clientY)===e.target)
+      e.target.click();
+  });
   jump.bit=1;
   for(const key of [...keys,jump]){
     // Screen readers and keyboard activation do not produce a pointerdown.

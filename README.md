@@ -65,17 +65,24 @@ app/udp  ──►  app/udp/handler  ──►  transport  ──►  pkg/protoc
 
 两个服务使用已有的外部网络 `cat_pk_game_network`，无需 `.env`。如果是独立的新主机且还没有此网络，先运行 `docker network create cat_pk_game_network`。使用已有 Swarm 网络时，该网络需允许独立容器接入。
 
-首次从源码构建前，运行 [native/build-web.cmd](native/build-web.cmd) 或将 `CloudMeadow-web.zip` 解压到 `native/release/web/`。然后在仓库根目录执行：
+在仓库根目录可以分别构建两个镜像。仅构建 UDP 服务时无需准备 Web 客户端。构建 Bridge 前，请运行 [native/build-web.cmd](native/build-web.cmd) 或将 `CloudMeadow-web.zip` 解压到 `native/release/web/`。
 
 ```sh
-docker compose up -d --build
+docker build -f app/udp/Dockerfile -t udpgo-udp:latest .
+docker build -f cmd/bridge/Dockerfile -t udpgo-bridge:latest .
+```
+
+两个镜像准备好后，在仓库根目录用 Compose 启动服务。
+
+```sh
+docker compose up -d
 docker compose ps
 docker compose logs -f
 ```
 
 - `udpgo-udp` 使用 UDP 9000。Compose 将 `docker-compose.yml` 同级的 `./config` 挂载到容器的 `/config`。房间配置不进入 Docker 构建上下文、镜像或 Go 可执行文件。启动前请确保容器用户 `nobody` 可读取 [room_durations.json](config/room_durations.json)，文件缺失或无效时服务会报错退出。
-- 首次切换到外部配置时执行 `docker compose up -d --build udpgo-udp`。以后修改房间配置只需执行 `docker compose restart udpgo-udp`，重启会中断当前对局。
-- `udpgo-bridge` 托管 [WebAssembly 客户端](http://127.0.0.1:8181/) 并将同源 WebSocket `/play` 转发到 `udpgo-udp:9000`。更新网页构建产物后执行 `docker compose up -d --build udpgo-bridge`。
+- 首次切换到外部配置时，按上面的命令重新构建 UDP 镜像，再执行 `docker compose up -d udpgo-udp`。以后修改房间配置只需执行 `docker compose restart udpgo-udp`，重启会中断当前对局。
+- `udpgo-bridge` 托管 [WebAssembly 客户端](http://127.0.0.1:8181/) 并将同源 WebSocket `/play` 转发到 `udpgo-udp:9000`。更新网页构建产物后，按上面的命令重新构建 Bridge 镜像，再执行 `docker compose up -d udpgo-bridge`。
 
 容器使用 Go 代码中的默认监听端口。启动参数、服务地址和端口映射由 [docker-compose.yml](docker-compose.yml) 管理。修改宿主机端口时只需改 `ports` 映射左侧的数字，例如 `"28080:8181"` 和 `"29000:9000/udp"`，然后运行 `docker compose up -d`，无需重新构建镜像。
 
@@ -83,11 +90,11 @@ docker compose logs -f
 
 #### 离线部署
 
-构建机运行 `docker compose build` 后执行 `docker image save -o udpgo-images.tar udpgo-udp:latest udpgo-bridge:latest`。将镜像文件、`docker-compose.yml` 和 `config/room_durations.json` 按原目录结构复制到同架构目标机，或直接解压离线包。确认外部网络已存在后运行：
+在构建机上用上面的两条 `docker build` 命令构建镜像，然后执行 `docker image save -o udpgo-images.tar udpgo-udp:latest udpgo-bridge:latest`。将镜像文件、`docker-compose.yml` 和 `config/room_durations.json` 按原目录结构复制到同架构目标机，或直接解压离线包。确认外部网络已存在后运行：
 
 ```sh
 docker image load -i udpgo-images.tar
-docker compose up -d --no-build --pull never
+docker compose up -d --pull never
 ```
 
 运行 `docker compose down` 可停止并移除容器，外部网络会保留。

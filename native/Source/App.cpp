@@ -3,6 +3,7 @@
 #include "Online.h"
 #include "Effects.h"
 #include "Lobby.h"
+#include "Music.h"
 #include "SkillSounds.h"
 #include "CatRig.h"
 #include <rapidjson/document.h>
@@ -60,6 +61,8 @@ class Arena final : public Scene {
     CatRig cats[6], ghosts[6][3];
     Effects effects;
     Lobby lobby{rules, sim, models, effects};
+    Music music;
+    bool backgrounded = false;
     SkillSounds sounds;
     std::vector<Label *> labels;
     size_t nextLabel = 0;
@@ -495,6 +498,20 @@ class Arena final : public Scene {
     }
 
   public:
+    void onEnter() override {
+        Scene::onEnter();
+        if (AudioEngine::lazyInit())
+            music.init();
+    }
+    void onExit() override {
+        // Director may close the audio context before the scene's final release.
+        music.shutdown();
+        Scene::onExit();
+    }
+    void setBackgrounded(bool hidden) {
+        backgrounded = hidden;
+        music.update(page == Play, paused || backgrounded);
+    }
 #ifdef __EMSCRIPTEN__
     void padInput(int mask, int command) {
         if (!mobile || page != Play || paused)
@@ -615,6 +632,14 @@ class Arena final : public Scene {
             input();
         };
         _eventDispatcher->addEventListenerWithSceneGraphPriority(pointer, this);
+#ifdef __EMSCRIPTEN__
+        for (auto event : {EVENT_COME_TO_BACKGROUND, EVENT_COME_TO_FOREGROUND}) {
+            auto listener = EventListenerCustom::create(event, [this](EventCustom *e) {
+                setBackgrounded(e->getEventName() == EVENT_COME_TO_BACKGROUND);
+            });
+            _eventDispatcher->addEventListenerWithSceneGraphPriority(listener, this);
+        }
+#endif
         for (const auto &event : {RenderViewImpl::EVENT_WINDOW_UNFOCUSED, string(EVENT_COME_TO_BACKGROUND)}) {
             auto listener = EventListenerCustom::create(event, [this](EventCustom *) {
                 lobby.cancel();
@@ -749,11 +774,17 @@ class Arena final : public Scene {
                 }
             }
         }
+        music.update(page == Play, paused || backgrounded);
         drawPage();
 #ifndef __EMSCRIPTEN__
         // Optional rendered smoke test, run by tools/preview.ps1.
         if (preview && captureStep >= 0 && clockTick > 20) {
             const int step = captureStep;
+            if (!music.checkLoop(shots[step].hero != 0)) {
+                AXLOGE("Unexpected music in preview: {}", shots[step].name);
+                Director::getInstance()->end();
+                return;
+            }
             if (shots[step].hero) {
                 for (size_t i = 0; i < practice.size(); ++i) {
                     if (!cats[i].checkPose(practice[i], rules, frame, i == 0 && shots[step].walk)) {
@@ -797,8 +828,18 @@ class Game final : public Application {
         d->runWithScene(scene);
         return true;
     }
-    void applicationDidEnterBackground() override { Director::getInstance()->stopAnimation(); }
-    void applicationWillEnterForeground() override { Director::getInstance()->startAnimation(); }
+    void applicationDidEnterBackground() override {
+        auto director = Director::getInstance();
+        if (auto scene = static_cast<Arena *>(director->getRunningScene()))
+            scene->setBackgrounded(true);
+        director->stopAnimation();
+    }
+    void applicationWillEnterForeground() override {
+        auto director = Director::getInstance();
+        if (auto scene = static_cast<Arena *>(director->getRunningScene()))
+            scene->setBackgrounded(false);
+        director->startAnimation();
+    }
     void applicationWillQuit() override {}
 };
 } // namespace

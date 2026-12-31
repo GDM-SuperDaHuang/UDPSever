@@ -281,7 +281,7 @@ void Lobby::titleScreen() {
         y = button(Help, 459, 82, 172, 63, navy);
         label("操作指南", 545, y, 24, paper);
         y = button(Sound, 649, 82, 172, 63, navy);
-        label(AudioEngine::isEnabled() ? "音效  开" : "音效  关", 735, y, 24, paper);
+        label(AudioEngine::isEnabled() ? "声音  开" : "声音  关", 735, y, 24, paper);
         return;
     }
     y = button(Help, 486, 96, 148, 46, navy);
@@ -289,7 +289,7 @@ void Lobby::titleScreen() {
     label("操作指南", 579, y, 18, paper);
     y = button(Sound, 648, 96, 146, 46, navy);
     keycap("V", 677, y, 30, ocean, skyBlue);
-    label(AudioEngine::isEnabled() ? "音效  开" : "音效  关", 737, y, 18, paper);
+    label(AudioEngine::isEnabled() ? "声音  开" : "声音  关", 737, y, 18, paper);
 }
 
 void Lobby::guideScreen() {
