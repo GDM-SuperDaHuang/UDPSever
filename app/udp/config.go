@@ -1,7 +1,6 @@
 package main
 
 import (
-	_ "embed"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -29,17 +28,10 @@ type appConfig struct {
 	LogLevel      slog.Level
 }
 
-//go:embed config/room_durations.json
-var defaultRooms []byte
-
 func loadRooms(path string) (map[uint32]handler.RoomConfig, error) {
-	data := defaultRooms
-	if path != "" {
-		var err error
-		data, err = os.ReadFile(path)
-		if err != nil {
-			return nil, err
-		}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
 	}
 	var settings map[uint32]struct {
 		PlayerCount     int     `json:"playerCount"`
@@ -91,7 +83,7 @@ func parseConfig() appConfig {
 	flag.BoolVar(&c.ReusePort, "reuseport", false, "是否开启 SO_REUSEPORT")
 	flag.DurationVar(&c.StartDelay, "start-delay", 5*time.Second, "MatchResq 下发到 StartTime 的准备时间")
 	flag.DurationVar(&c.ReadyAhead, "ready-ahead", time.Second, "StartTime 前多久截止准备")
-	roomFile := flag.String("room-config", "", "房间人数、时长和每人命数的 JSON 文件，默认使用内嵌的 app/udp/config/room_durations.json")
+	roomFile := flag.String("room-config", "config/room_durations.json", "房间人数、时长和每人命数的 JSON 文件路径")
 	flag.DurationVar(&c.MatchDuration, "match-duration", 10*time.Minute, "未配置 roomType 0 时的默认时长")
 	flag.DurationVar(&c.WaitTimeout, "wait-timeout", 30*time.Second, "匹配队列单人最长等待时间")
 	flag.StringVar(&logLevel, "log-level", "info", "日志级别: debug/info/warn/error")

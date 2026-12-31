@@ -11,6 +11,7 @@
 
 ```
 udpGo/
+├── config/room_durations.json     # 各房间类型的人数、时长和每人命数
 ├── cmd/bridge/                    # 独立 Go 桥接器，托管网页并转发 WebSocket ↔ UDP
 ├── native/                        # C++ 客户端（Windows 和 WebAssembly）
 │   ├── assets/                    # 骨骼、图集和场景素材
@@ -36,7 +37,6 @@ udpGo/
 ├── app/udp/                       # 【业务层入口】
 │   ├── main.go                    # 组装 transport + handler
 │   ├── config.go                  # 命令行参数
-│   ├── config/room_durations.json # 各房间类型的人数、时长和每人命数
 │   └── handler/
 │       ├── handler.go             # Handler：按 method.go 反射分发，实现 transport.Handler
 │       ├── match_handler.go       # 1 MatchHandler
@@ -62,7 +62,7 @@ app/udp  ──►  app/udp/handler  ──►  transport  ──►  pkg/protoc
 
 ### Docker Compose 部署
 
-两个服务使用已有的外部网络 `smash_game_network`，无需 `.env`。如果是独立的新主机且还没有此网络，先运行 `docker network create smash_game_network`。使用已有 Swarm 网络时，该网络需允许独立容器接入。
+两个服务使用已有的外部网络 `cat_pk_game_network`，无需 `.env`。如果是独立的新主机且还没有此网络，先运行 `docker network create cat_pk_game_network`。使用已有 Swarm 网络时，该网络需允许独立容器接入。
 
 首次从源码构建前，运行 [native/build-web.cmd](native/build-web.cmd) 或将 `CloudMeadow-web.zip` 解压到 `native/release/web/`。然后在仓库根目录执行：
 
@@ -72,14 +72,17 @@ docker compose ps
 docker compose logs -f
 ```
 
-- `udpgo-udp` 使用 UDP 9000。修改 [房间配置](app/udp/config/room_durations.json) 后执行 `docker compose restart udpgo-udp`，会中断当前对局。只需要游戏服时可直接运行 `docker compose up -d --build udpgo-udp`。
-- `udpgo-bridge` 托管 [WebAssembly 客户端](http://127.0.0.1:8080/) 并将同源 WebSocket `/play` 转发到 `udpgo-udp:9000`。更新网页构建产物后执行 `docker compose up -d --build udpgo-bridge`。
+- `udpgo-udp` 使用 UDP 9000。Compose 将 `docker-compose.yml` 同级的 `./config` 挂载到容器的 `/config`。房间配置不进入 Docker 构建上下文、镜像或 Go 可执行文件。启动前请确保容器用户 `nobody` 可读取 [room_durations.json](config/room_durations.json)，文件缺失或无效时服务会报错退出。
+- 首次切换到外部配置时执行 `docker compose up -d --build udpgo-udp`。以后修改房间配置只需执行 `docker compose restart udpgo-udp`，重启会中断当前对局。
+- `udpgo-bridge` 托管 [WebAssembly 客户端](http://127.0.0.1:8181/) 并将同源 WebSocket `/play` 转发到 `udpgo-udp:9000`。更新网页构建产物后执行 `docker compose up -d --build udpgo-bridge`。
 
-端口默认发布到宿主机所有网卡，请限制在可信网络内使用。浏览器可用 localhost、回环地址或宿主机私有 IPv4 访问。如果端口冲突，直接修改 [docker-compose.yml](docker-compose.yml) 中映射左侧的端口，例如 `"28080:8080"` 和 `"29000:9000/udp"`。仅本机使用时在映射前加 `127.0.0.1:`。
+容器使用 Go 代码中的默认监听端口。启动参数、服务地址和端口映射由 [docker-compose.yml](docker-compose.yml) 管理。修改宿主机端口时只需改 `ports` 映射左侧的数字，例如 `"28080:8181"` 和 `"29000:9000/udp"`，然后运行 `docker compose up -d`，无需重新构建镜像。
+
+端口默认发布到宿主机所有网卡，请限制在可信网络内使用。浏览器可用 localhost、回环地址或宿主机私有 IPv4 访问。仅本机使用时在映射前加 `127.0.0.1:`。
 
 #### 离线部署
 
-构建机运行 `docker compose build` 后执行 `docker image save -o udpgo-images.tar udpgo-udp:latest udpgo-bridge:latest`。将镜像文件、`docker-compose.yml` 和 `app/udp/config/room_durations.json` 按原目录结构复制到同架构目标机，或直接解压离线包。确认外部网络已存在后运行：
+构建机运行 `docker compose build` 后执行 `docker image save -o udpgo-images.tar udpgo-udp:latest udpgo-bridge:latest`。将镜像文件、`docker-compose.yml` 和 `config/room_durations.json` 按原目录结构复制到同架构目标机，或直接解压离线包。确认外部网络已存在后运行：
 
 ```sh
 docker image load -i udpgo-images.tar
@@ -92,12 +95,12 @@ docker compose up -d --no-build --pull never
 
 Windows 版通过 UDP 直连。WebAssembly 版通过同源 WebSocket `/play` 和 `cloudmeadow.v1` 二进制子协议连接 Go 桥接器，每个浏览器有独立的 UID、序号和 UDP 套接字。
 
-本地运行时，在仓库根目录执行 `go run ./app/udp`，再打开 Windows 客户端，或在生成 WebAssembly 发布文件后另开终端执行 `go run ./cmd/bridge`，访问 [本机游戏](http://127.0.0.1:8080/)。桥接器默认读取 `native/release/web/`，可用 `-root` 指定其他发布目录。Windows 也可双击 `native/start-web.cmd` 在 8090 端口启动。选相同的房间人数，按 M 匹配。详细操作见 [客户端说明](native/README.md)。
+本地运行时，在仓库根目录执行 `go run ./app/udp`，再打开 Windows 客户端，或在生成 WebAssembly 发布文件后另开终端执行 `go run ./cmd/bridge`，访问 [本机游戏](http://127.0.0.1:8181/)。桥接器默认读取 `native/release/web/`，可用 `-root` 指定其他发布目录。Windows 也可双击 `native/start-web.cmd` 在 8090 端口启动。选相同的房间人数，按 M 匹配。详细操作见 [客户端说明](native/README.md)。
 
 | 环境变量 | 用途 |
 | --- | --- |
 | `UDP_HOST`、`UDP_PORT` | 目标 UDP 游戏服，默认 `127.0.0.1:9000` |
-| `PORT` | Go 桥接器的 HTTP 和 WebSocket 监听端口，默认 8080 |
+| `PORT` | Go 桥接器的 HTTP 和 WebSocket 监听端口，默认 8181 |
 | `MEADOW_LAN` | 可选的本机私有 IPv4 地址，允许同一子网访问，默认仅本机 |
 
 修改协议源文件 `protobuf/proto/input.proto` 后，运行 `generatePb.bat` 更新 Go 消息，同步检查 `native/Source/Online.cpp` 的字段编解码，再重新构建相关程序。
@@ -122,7 +125,7 @@ Windows 版通过 UDP 直连。WebAssembly 版通过同源 WebSocket `/play` 和
 | 2 | 2v2 | 4 | 150 秒 |
 | 3 | 3v3 | 5 | 240 秒 |
 
-编辑 [app/udp/config/room_durations.json](app/udp/config/room_durations.json)，按房间类型修改 `playerCount`、`maxLives` 和 `durationSeconds`。在仓库根目录重新运行 `go run ./app/udp` 会内嵌新配置，也可以给服务端可执行文件传入 `-room-config app/udp/config/room_durations.json` 指定外部文件。服务器通过 `MatchResq` 下发本局命数和时长。练习为单人对陪练，按选中的房间使用客户端 `arena.json` 中的 `practiceLives`。
+编辑 [config/room_durations.json](config/room_durations.json)，按房间类型修改 `playerCount`、`maxLives` 和 `durationSeconds`。在仓库根目录执行 `go run ./app/udp` 即可读取该文件。在其他目录启动时用 `-room-config` 指定文件路径。服务器通过 `MatchResq` 下发本局命数和时长。练习为单人对陪练，按选中的房间使用客户端 `arena.json` 中的 `practiceLives`。
 
 命数包含开局的一条命。每次阵亡只扣自己的命，尚有余命时按角色配置复活，耗尽后观战。任一队全部耗尽即负，同帧双方耗尽为平局。到时按两队余命总数比较，相同则平局。
 

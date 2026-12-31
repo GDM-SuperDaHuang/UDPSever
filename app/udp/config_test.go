@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -8,15 +9,13 @@ import (
 )
 
 func TestRooms(t *testing.T) {
-	rooms, err := loadRooms("")
-	if err != nil ||
-		rooms[1].MaxLives != 3 || rooms[2].MaxLives != 4 || rooms[3].MaxLives != 5 ||
-		rooms[1].PlayerCount != 2 || rooms[1].Duration != 90*time.Second ||
-		rooms[2].PlayerCount != 4 || rooms[2].Duration != 150*time.Second ||
-		rooms[3].PlayerCount != 6 || rooms[3].Duration != 240*time.Second {
-		t.Fatalf("defaults: %v, %v", rooms, err)
-	}
 	path := filepath.Join(t.TempDir(), "rooms.json")
+	if _, err := loadRooms(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing room file: %v", err)
+	}
+	if _, err := loadRooms(""); err == nil {
+		t.Fatal("accepted empty room file path")
+	}
 	const valid = `{"7":{"playerCount":8,"durationSeconds":12,"maxLives":6}}`
 	for _, data := range []string{valid,
 		`{"7":{"playerCount":2,"durationSeconds":12,"maxLives":0}}`,
@@ -31,7 +30,7 @@ func TestRooms(t *testing.T) {
 		got, err := loadRooms(path)
 		if data == valid {
 			if err != nil || got[7].PlayerCount != 8 || got[7].Duration != 12*time.Second || got[7].MaxLives != 6 {
-				t.Fatalf("override: %v, %v", got, err)
+				t.Fatalf("room config: %v, %v", got, err)
 			}
 		} else if err == nil {
 			t.Fatalf("accepted %s", data)

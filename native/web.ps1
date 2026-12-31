@@ -58,7 +58,7 @@ try {
         if ($env:UDP_HOST -eq '127.0.0.1' -and !([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveUdpListeners() | Where-Object Port -eq ([int]$env:UDP_PORT))) {
             go build -o build-web/meadow-relay.exe ../app/udp
             if ($LASTEXITCODE) { throw 'Go build failed' }
-            $services+=Start-Process -WindowStyle Hidden -PassThru -FilePath build-web/meadow-relay.exe -ArgumentList '-addr',"127.0.0.1:$env:UDP_PORT" -RedirectStandardOutput build-web/go.log -RedirectStandardError build-web/go-error.log
+            $services+=Start-Process -WindowStyle Hidden -PassThru -FilePath build-web/meadow-relay.exe -ArgumentList '-addr',"127.0.0.1:$env:UDP_PORT",'-room-config','../config/room_durations.json' -RedirectStandardOutput build-web/go.log -RedirectStandardError build-web/go-error.log
         }
         $services+=Start-Process -WindowStyle Hidden -PassThru -FilePath build-web/meadow-bridge.exe -ArgumentList '-root','release/web' -RedirectStandardOutput build-web/web.log -RedirectStandardError build-web/web-error.log
         Start-Sleep -Milliseconds 700
